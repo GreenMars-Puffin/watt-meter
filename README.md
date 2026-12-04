@@ -40,3 +40,7 @@ History lives in `~/Library/Application Support/WattMeter/`: `samples/` (hourly 
 ./build.sh
 open ~/Applications/WattMeter.app
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
