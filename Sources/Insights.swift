@@ -181,6 +181,8 @@ final class InsightsEngine: ObservableObject {
                 guard let self else { return }
                 self.importingCharges = false
                 var imported = imported
+                // Anything the log shows from before this app started measuring is history.
+                let firstMeasured = (self.charges.first?.start ?? self.currentCharge?.start ?? Date()).addingTimeInterval(-60)
                 // The log's last session is the one still under way: use its real
                 // starting point for the session being measured now.
                 if let last = imported.last {
@@ -197,7 +199,6 @@ final class InsightsEngine: ObservableObject {
                         imported.removeLast()
                     }
                 }
-                let firstMeasured = (self.charges.first?.start ?? self.currentCharge?.start ?? Date()).addingTimeInterval(-60)
                 self.charges = imported.filter { $0.end < firstMeasured } + self.charges
                 self.saveCharges()
             }
