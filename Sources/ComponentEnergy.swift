@@ -20,6 +20,8 @@ private func IOReportChannelGetUnitLabel(_ channel: CFDictionary) -> Unmanaged<C
 private func IOReportSimpleGetIntegerValue(_ channel: CFDictionary, _ index: Int32) -> Int64
 
 enum PowerComponent: String, CaseIterable {
+    case backlight = "Screen backlight"
+    case storage = "Storage (SSD)"
     case systemProcesses = "System processes"
     case memory = "Memory"
     case graphics = "Graphics"
@@ -31,6 +33,8 @@ enum PowerComponent: String, CaseIterable {
 
     var symbol: String {
         switch self {
+        case .backlight: return "sun.max"
+        case .storage: return "internaldrive"
         case .systemProcesses: return "gearshape.2"
         case .memory: return "memorychip"
         case .graphics: return "cube.transparent"
@@ -44,6 +48,8 @@ enum PowerComponent: String, CaseIterable {
 
     var explanation: String {
         switch self {
+        case .backlight: return "Power to the built-in screen's backlight, from the Mac's power sensors"
+        case .storage: return "Power to the internal SSD, from the Mac's power sensors"
         case .systemProcesses: return "Processor energy not used by your own apps: WindowServer, the kernel and background services"
         case .memory: return "RAM and the memory controller, from the chip's energy counters"
         case .graphics: return "Graphics processor, from the chip's energy counters"

@@ -22,11 +22,11 @@ Lightweight native macOS menu bar power indicator built in Swift/AppKit/SwiftUI.
 
 ## How the numbers are derived
 
-- **Watt In** is the adapter power the Mac measures at its input.
-- **Net Battery** is battery volts × amps from the fuel gauge.
-- **Watt Out** is Watt In minus Net Battery, so it includes charging losses. The `SystemLoad` and `BatteryPower` telemetry fields are not used: `BatteryPower` reads negative while charging on some Macs.
+- **Watt In**, **Watt Out** and **Net Battery** come from the Mac's sensor controller (SMC keys `PDTR`, `PSTR`, and `B0AV` × `B0AC`), which updates every reading. If those are unavailable the app falls back to the battery driver, which only refreshes about once a minute: Watt In from its telemetry, Net Battery from fuel-gauge volts × amps, and Watt Out as the difference. The driver's `SystemLoad` and `BatteryPower` fields are never used: `BatteryPower` reads negative while charging above roughly 33 W.
 - **Per-app power** is each process's processor energy counter (`proc_pid_rusage`, `ri_energy_nj`), sampled every 5 seconds and grouped by app bundle. Only your own processes are readable without admin rights.
-- **Component rows** (System processes, Memory, Graphics, Display engine, Neural engine, Camera, Video) come from the chip's energy counters through Apple's undocumented IOReport interface. "System processes" is the chip's processor total minus your own apps. What nothing measures (screen backlight, Wi-Fi, storage, speakers, charging losses) is the remainder, "Backlight, radios & other". If the counters are unavailable the app shows one combined row instead.
+- **Component rows** (System processes, Memory, Graphics, Display engine, Neural engine, Camera, Video) come from the chip's energy counters through Apple's undocumented IOReport interface. "System processes" is the chip's processor total minus your own apps. If the counters are unavailable the app shows one combined row instead.
+- **Screen backlight** and **Storage (SSD)** are SMC keys `PBLR` and `PNan`. Apple does not document SMC keys; these were identified by experiment on a MacBook Pro (M5): `PBLR` went from 0.2 W to 7.9 W as brightness went from 15% to 100% and whole-Mac power moved by the same amount, and `PNan` sat near 0 W idle and rose to about 2 W during large disk writes. Other models may differ.
+- **Wi-Fi, losses & other** is the remainder: whole-Mac power minus every row above. It covers power-conversion losses inside the Mac, Wi-Fi, Bluetooth, speakers, keyboard light and ports. No sensor for these has been identified.
 - **Cable details** come from the cable's e-marker reply. Cables without the chip are 3 A / 60 W by definition.
 - **Port location** ("left rear" and so on) assumes MacBook Pro 14"/16" port numbering.
 

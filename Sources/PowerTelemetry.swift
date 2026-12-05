@@ -60,11 +60,18 @@ struct PowerSnapshot {
     let charger: ChargerInfo
     /// True just after plugging or unplugging, while macOS is still reporting
     /// figures from before the change. Power values are zeroed until it catches up.
+    /// Only happens when the live sensors are unavailable.
     let settling: Bool
+    /// The once-a-minute adapter voltage and current are from before a plug change.
+    let telemetryStale: Bool
+    /// Whole-Mac figures come from the live sensors rather than the battery driver.
+    let isLive: Bool
+    let backlightWatts: Double?
+    let storageWatts: Double?
 
     /// Voltage lost between the charger's promised output and the Mac's input.
     var lineDropV: Double? {
-        guard externalConnected, adapterCurrentA >= 1.0, adapterVoltageV > 0,
+        guard externalConnected, !telemetryStale, adapterCurrentA >= 1.0, adapterVoltageV > 0,
               let nominal = charger.selected?.voltageV else { return nil }
         return nominal - adapterVoltageV
     }
@@ -111,7 +118,11 @@ struct PowerSnapshot {
         designMAh: 0,
         hardResetTotal: 0,
         charger: .none,
-        settling: false
+        settling: false,
+        telemetryStale: false,
+        isLive: false,
+        backlightWatts: nil,
+        storageWatts: nil
     )
 }
 
@@ -269,7 +280,29 @@ final class PowerMonitor: ObservableObject {
         } else if vaBatteryWatts > 0.5 {
             settling = true // unplugged, but the gauge still shows the old charge current
         }
-        if settling {
+        let telemetryStale = settling
+
+        // Prefer the live sensors: they update every reading, so nothing is stale.
+        let live = SMCReader.shared.readPower()
+        var liveBatteryV: Double?
+        var liveBatteryA: Double?
+        if let live {
+            settling = false
+            wattsOut = live.systemWatts
+            if externalConnected {
+                if let adapter = live.adapterWatts { wattsIn = adapter < 0.05 ? 0 : adapter }
+                else if telemetryStale { wattsIn = 0 }
+            } else {
+                wattsIn = 0
+            }
+            if let ma = live.batteryMilliamps, let mv = live.batteryMillivolts, mv > 0 {
+                batteryWatts = ma * mv / 1_000_000.0
+                liveBatteryV = mv / 1000.0
+                liveBatteryA = ma / 1000.0
+            } else {
+                batteryWatts = wattsIn - wattsOut
+            }
+        } else if settling {
             wattsIn = 0
             batteryWatts = 0
             wattsOut = 0
@@ -324,8 +357,8 @@ final class PowerMonitor: ObservableObject {
             adapterVoltageV: adapterVoltageV,
             adapterCurrentA: adapterCurrentA,
             adapterDescription: adapterDesc,
-            batteryVoltageV: battVoltageV,
-            batteryCurrentA: battCurrentA,
+            batteryVoltageV: liveBatteryV ?? battVoltageV,
+            batteryCurrentA: liveBatteryA ?? battCurrentA,
             timeRemainingMinutes: validTime,
             cycleCount: cycleCount,
             healthPercent: healthPercent,
@@ -335,7 +368,11 @@ final class PowerMonitor: ObservableObject {
             designMAh: designCap,
             hardResetTotal: hardResetTotal,
             charger: charger,
-            settling: settling
+            settling: settling,
+            telemetryStale: telemetryStale,
+            isLive: live != nil,
+            backlightWatts: live?.backlightWatts,
+            storageWatts: live?.storageWatts
         )
     }
 }

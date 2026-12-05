@@ -315,9 +315,9 @@ struct AppsTabView: View {
     let onOpen: (String?) -> Void
 
     var body: some View {
-        let rows = store.currentRates(limit: 10)
+        let rows = store.currentRates(limit: 12)
         // Scale the bars to the busiest app, not the catch-all row.
-        let top = max(0.05, rows.filter { $0.name != EnergyStore.otherKey && $0.name != EnergyStore.legacyOtherKey }.map(\.twoMinuteAverage).max() ?? 0.05)
+        let top = max(0.05, rows.filter { !EnergyStore.remainderKeys.contains($0.name) }.map(\.twoMinuteAverage).max() ?? 0.05)
         SectionCard(title: "POWER BY APP AND COMPONENT") {
             if rows.isEmpty {
                 Text("Collecting the first samples…")

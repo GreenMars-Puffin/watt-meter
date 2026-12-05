@@ -52,8 +52,8 @@ struct AppIconView: View {
         if let component = PowerComponent(rawValue: name) { return component.symbol }
         switch name {
         case EnergyStore.totalKey: return "laptopcomputer"
-        case EnergyStore.otherKey: return "sun.max"
-        case EnergyStore.legacyOtherKey: return "gearshape.2"
+        case EnergyStore.otherKey: return "wifi"
+        case EnergyStore.chipOnlyOtherKey, EnergyStore.legacyOtherKey: return "clock.arrow.circlepath"
         default: return "terminal"
         }
     }
@@ -287,7 +287,7 @@ struct EnergyBrowserView: View {
                 }
             }
 
-            Text("Sampled every \(Int(EnergyStore.sampleInterval)) seconds and kept for 24 hours. App figures are processor energy; memory, graphics and system processes come from the chip's counters; the remainder is “\(EnergyStore.otherKey)”.")
+            Text("Sampled every \(Int(EnergyStore.sampleInterval)) seconds and kept for 24 hours. App figures are processor energy; memory, graphics and system processes come from the chip's counters; backlight and SSD from the power sensors; the remainder is “\(EnergyStore.otherKey)”.")
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -299,7 +299,8 @@ struct EnergyBrowserView: View {
         if let component = PowerComponent(rawValue: name) { return component.explanation }
         switch name {
         case EnergyStore.totalKey: return "Total power the Mac is using"
-        case EnergyStore.otherKey: return "Whole-Mac power minus everything measured: screen backlight, Wi-Fi, storage, speakers, charging losses"
+        case EnergyStore.otherKey: return "Whole-Mac power minus everything measured: power-conversion losses inside the Mac, Wi-Fi, Bluetooth, speakers, keyboard light and ports"
+        case EnergyStore.chipOnlyOtherKey: return "Older readings from before the backlight and SSD were measured separately"
         case EnergyStore.legacyOtherKey: return "Older readings from before the component breakdown: everything except your own apps"
         default: return "Processor energy used by this app and its helpers"
         }

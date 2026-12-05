@@ -164,8 +164,11 @@ final class EnergyStore: ObservableObject {
     static let sampleInterval: TimeInterval = 5
     static let window: TimeInterval = 24 * 3600
     static let totalKey = "Whole Mac"
-    static let otherKey = "Backlight, radios & other"
+    static let otherKey = "Wi-Fi, losses & other"
+    /// Names the remainder row had before more of it was measured separately.
+    static let chipOnlyOtherKey = "Backlight, radios & other"
     static let legacyOtherKey = "System, display & other"
+    static let remainderKeys: Set<String> = [otherKey, chipOnlyOtherKey, legacyOtherKey]
     private static let minWatts: Float = 0.02
 
     @Published private(set) var revision = 0
@@ -266,9 +269,20 @@ final class EnergyStore: ObservableObject {
                 if Float(w) >= Self.minWatts { apps[component.rawValue] = Float(w) }
             }
         }
+        var sensorRows = false
+        if let backlight = snap.backlightWatts {
+            sensorRows = true
+            measured += backlight
+            if Float(backlight) >= Self.minWatts { apps[PowerComponent.backlight.rawValue] = Float(backlight) }
+        }
+        if let storage = snap.storageWatts {
+            measured += storage
+            if Float(storage) >= Self.minWatts { apps[PowerComponent.storage.rawValue] = Float(storage) }
+        }
         let other = max(0, snap.wattsOut - measured)
         if Float(other) >= Self.minWatts {
-            apps[components == nil ? Self.legacyOtherKey : Self.otherKey] = Float(other)
+            let key = components == nil ? Self.legacyOtherKey : (sensorRows ? Self.otherKey : Self.chipOnlyOtherKey)
+            apps[key] = Float(other)
         }
 
         append(
