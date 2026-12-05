@@ -8,7 +8,7 @@ enum PopoverTab: String, CaseIterable, Identifiable {
         switch self {
         case .live: return "Live"
         case .charger: return "Charger"
-        case .apps: return "Apps"
+        case .apps: return "Usage"
         case .battery: return "Battery"
         }
     }
@@ -315,68 +315,93 @@ struct AppsTabView: View {
     let onOpen: (String?) -> Void
 
     var body: some View {
-        let rows = store.currentRates(limit: 12)
-        // Scale the bars to the busiest app, not the catch-all row.
-        let top = max(0.05, rows.filter { !EnergyStore.remainderKeys.contains($0.name) }.map(\.twoMinuteAverage).max() ?? 0.05)
-        SectionCard(title: "POWER BY APP AND COMPONENT") {
-            if rows.isEmpty {
-                Text("Collecting the first samples…")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            } else {
-                HStack {
-                    Spacer()
-                    Text("NOW").frame(width: 54, alignment: .trailing)
-                    Text("2 MIN").frame(width: 54, alignment: .trailing)
-                    Text("1 HOUR").frame(width: 54, alignment: .trailing)
-                }
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(.secondary)
-
-                ForEach(rows) { row in
-                    Button {
-                        onOpen(row.name)
-                    } label: {
-                        HStack(spacing: 6) {
-                            AppIconView(name: row.name, bundlePath: row.bundlePath, size: 16)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.name)
-                                    .font(.system(size: 11))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                GeometryReader { geo in
-                                    Capsule()
-                                        .fill(Color.orange.opacity(0.75))
-                                        .frame(width: max(2, geo.size.width * min(1, row.twoMinuteAverage / top)))
-                                }
-                                .frame(height: 2.5)
-                            }
-                            Text(formatPower(row.watts))
-                                .font(.system(size: 11))
-                                .monospacedDigit()
-                                .frame(width: 54, alignment: .trailing)
-                            Text(formatPower(row.twoMinuteAverage))
-                                .font(.system(size: 11, weight: .semibold))
-                                .monospacedDigit()
-                                .frame(width: 54, alignment: .trailing)
-                            Text(formatPower(row.hourAverage))
-                                .font(.system(size: 11))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .frame(width: 54, alignment: .trailing)
-                        }
-                        .contentShape(Rectangle())
+        let hardware = store.currentHardware()
+        let apps = store.currentRates(limit: 7)
+        VStack(spacing: 8) {
+            SectionCard(title: "BY HARDWARE") {
+                if hardware.isEmpty {
+                    Text("Collecting the first samples…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    columnHeader
+                    row(store.totalRate(), emphasised: true, bar: nil)
+                    ForEach(hardware) { item in
+                        row(item, emphasised: false, bar: nil)
                     }
-                    .buttonStyle(.plain)
-                    .help("Open the 24-hour history for \(row.name)")
                 }
             }
 
-            Button("Open 24-hour history…") { onOpen(nil) }
-                .buttonStyle(.link)
-                .font(.system(size: 11))
-                .padding(.top, 2)
+            SectionCard(title: "BY APP · WHAT IS USING THE PROCESSOR") {
+                if apps.isEmpty {
+                    Text("Collecting the first samples…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    columnHeader
+                    let top = max(0.05, apps.map(\.twoMinuteAverage).max() ?? 0.05)
+                    ForEach(apps) { item in
+                        row(item, emphasised: false, bar: min(1, item.twoMinuteAverage / top))
+                    }
+                }
+                Button("Open 24-hour history…") { onOpen(nil) }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11))
+                    .padding(.top, 2)
+            }
         }
+    }
+
+    private var columnHeader: some View {
+        HStack {
+            Spacer()
+            Text("NOW").frame(width: 54, alignment: .trailing)
+            Text("2 MIN").frame(width: 54, alignment: .trailing)
+            Text("1 HOUR").frame(width: 54, alignment: .trailing)
+        }
+        .font(.system(size: 8.5, weight: .bold))
+        .foregroundStyle(.secondary)
+    }
+
+    private func row(_ item: AppRate, emphasised: Bool, bar: Double?) -> some View {
+        Button {
+            onOpen(item.name)
+        } label: {
+            HStack(spacing: 6) {
+                AppIconView(name: item.name, bundlePath: item.bundlePath, size: 15)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name)
+                        .font(.system(size: 11, weight: emphasised ? .semibold : .regular))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let bar {
+                        GeometryReader { geo in
+                            Capsule()
+                                .fill(Color.orange.opacity(0.75))
+                                .frame(width: max(2, geo.size.width * bar))
+                        }
+                        .frame(height: 2.5)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(formatPower(item.watts))
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .frame(width: 54, alignment: .trailing)
+                Text(formatPower(item.twoMinuteAverage))
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                    .frame(width: 54, alignment: .trailing)
+                Text(formatPower(item.hourAverage))
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 54, alignment: .trailing)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open the 24-hour history for \(item.name)")
     }
 }
 

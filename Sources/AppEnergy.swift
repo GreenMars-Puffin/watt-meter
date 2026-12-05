@@ -169,6 +169,20 @@ final class EnergyStore: ObservableObject {
     static let chipOnlyOtherKey = "Backlight, radios & other"
     static let legacyOtherKey = "System, display & other"
     static let remainderKeys: Set<String> = [otherKey, chipOnlyOtherKey, legacyOtherKey]
+    /// All processor cores: every app row plus "System processes".
+    static let processorKey = "Processor (CPU)"
+
+    /// Rows that describe a physical part of the Mac. Together they add up to the whole-Mac figure.
+    static let hardwareKeys: Set<String> = {
+        var keys = remainderKeys
+        keys.insert(processorKey)
+        for component in PowerComponent.allCases where component != .systemProcesses {
+            keys.insert(component.rawValue)
+        }
+        return keys
+    }()
+
+    static func isHardware(_ name: String) -> Bool { hardwareKeys.contains(name) }
     private static let minWatts: Float = 0.02
 
     @Published private(set) var revision = 0
@@ -220,7 +234,13 @@ final class EnergyStore: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 for row in loaded {
-                    self.append(time: row.time, wattsIn: row.wattsIn, wattsOut: row.wattsOut, battery: row.battery, percent: row.percent, apps: row.apps, bundles: [:], persist: false)
+                    var apps = row.apps
+                    // Readings from before the processor total was stored: rebuild it
+                    // from the app rows, which is how it is defined.
+                    if apps[Self.processorKey] == nil, apps[PowerComponent.systemProcesses.rawValue] != nil {
+                        apps[Self.processorKey] = apps.reduce(Float(0)) { Self.isHardware($1.key) ? $0 : $0 + $1.value }
+                    }
+                    self.append(time: row.time, wattsIn: row.wattsIn, wattsOut: row.wattsOut, battery: row.battery, percent: row.percent, apps: apps, bundles: [:], persist: false)
                 }
                 self.revision += 1
                 self.startTimer()
@@ -263,6 +283,7 @@ final class EnergyStore: ObservableObject {
         if let components {
             let system = max(0, components.cpuWatts - attributed)
             measured = max(attributed, components.cpuWatts)
+            if Float(measured) >= Self.minWatts { apps[Self.processorKey] = Float(measured) }
             if Float(system) >= Self.minWatts { apps[PowerComponent.systemProcesses.rawValue] = Float(system) }
             for (component, w) in components.watts {
                 measured += w
@@ -570,17 +591,29 @@ final class EnergyStore: ObservableObject {
         return rows
     }
 
-    /// Apps ranked by their average over the last two minutes.
+    /// Apps (and "System processes") ranked by their average over the last two minutes.
     func currentRates(limit: Int) -> [AppRate] {
         Array(allRates()
-            .filter { $0.twoMinuteAverage >= 0.01 }
+            .filter { !Self.isHardware($0.name) && $0.twoMinuteAverage >= 0.01 }
             .sorted { $0.twoMinuteAverage > $1.twoMinuteAverage }
             .prefix(limit))
     }
 
+    /// Hardware rows active in the last two minutes, largest first.
+    func currentHardware() -> [AppRate] {
+        allRates()
+            .filter { Self.isHardware($0.name) && $0.twoMinuteAverage >= 0.01 }
+            .sorted { $0.twoMinuteAverage > $1.twoMinuteAverage }
+    }
+
     /// Every app seen in the last 24 hours.
     func allApps() -> [AppRate] {
-        allRates()
+        allRates().filter { !Self.isHardware($0.name) }
+    }
+
+    /// Every hardware row seen in the last 24 hours.
+    func allHardware() -> [AppRate] {
+        allRates().filter { Self.isHardware($0.name) }
     }
 
     /// The whole-Mac row, in the same shape as an app row.

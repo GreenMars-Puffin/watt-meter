@@ -51,6 +51,7 @@ struct AppIconView: View {
     private var symbol: String {
         if let component = PowerComponent(rawValue: name) { return component.symbol }
         switch name {
+        case EnergyStore.processorKey: return "cpu"
         case EnergyStore.totalKey: return "laptopcomputer"
         case EnergyStore.otherKey: return "wifi"
         case EnergyStore.chipOnlyOtherKey, EnergyStore.legacyOtherKey: return "clock.arrow.circlepath"
@@ -142,9 +143,11 @@ struct EnergyBrowserView: View {
     }
 
     private var sidebar: some View {
-        let apps = sorted(store.allApps().filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) })
+        let matches: (AppRate) -> Bool = { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        let apps = sorted(store.allApps().filter(matches))
+        let hardware = sorted(store.allHardware().filter(matches))
         return VStack(spacing: 0) {
-            TextField("Filter apps", text: $search)
+            TextField("Filter", text: $search)
                 .textFieldStyle(.roundedBorder)
                 .padding(10)
             HStack(spacing: 0) {
@@ -161,7 +164,12 @@ struct EnergyBrowserView: View {
             Divider()
             ScrollView {
                 LazyVStack(spacing: 1) {
+                    groupTitle("HARDWARE")
                     sidebarRow(store.totalRate())
+                    ForEach(hardware) { item in
+                        sidebarRow(item)
+                    }
+                    groupTitle("APPS · WHAT IS USING THE PROCESSOR")
                     ForEach(apps) { app in
                         sidebarRow(app)
                     }
@@ -169,6 +177,16 @@ struct EnergyBrowserView: View {
                 .padding(6)
             }
         }
+    }
+
+    private func groupTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 6)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
     }
 
     private func sidebarRow(_ app: AppRate) -> some View {
@@ -298,6 +316,7 @@ struct EnergyBrowserView: View {
     private func subtitle(for name: String) -> String {
         if let component = PowerComponent(rawValue: name) { return component.explanation }
         switch name {
+        case EnergyStore.processorKey: return "All processor cores: every app below plus System processes"
         case EnergyStore.totalKey: return "Total power the Mac is using"
         case EnergyStore.otherKey: return "Whole-Mac power minus everything measured: power-conversion losses inside the Mac, Wi-Fi, Bluetooth, speakers, keyboard light and ports"
         case EnergyStore.chipOnlyOtherKey: return "Older readings from before the backlight and SSD were measured separately"
