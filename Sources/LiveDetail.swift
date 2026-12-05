@@ -81,11 +81,14 @@ struct LiveDetailView: View {
                     .frame(minWidth: 40, alignment: .trailing)
             }
 
-            LivePowerChart(store: store, start: start, end: end, showIn: showIn, showOut: showOut, showBattery: showBattery)
+            LivePowerChart(store: store, start: start, end: end, showIn: showIn, showOut: showOut, showBattery: showBattery, offset: $offset, maxOffset: maxOffset)
                 .frame(minHeight: 220, maxHeight: .infinity)
 
             if maxOffset > 0 {
                 HStack(spacing: 8) {
+                    Text("Scroll or drag the chart to move through time")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
                     Text("Earlier").font(.system(size: 10)).foregroundStyle(.secondary)
                     Slider(
                         value: Binding(get: { maxOffset - clampedOffset }, set: { offset = max(0, maxOffset - $0) }),
@@ -199,6 +202,8 @@ private struct LivePowerChart: View {
     let showIn: Bool
     let showOut: Bool
     let showBattery: Bool
+    @Binding var offset: Double
+    let maxOffset: Double
     @State private var hover: CGPoint?
 
     private let left: CGFloat = 46
@@ -319,6 +324,7 @@ private struct LivePowerChart: View {
                 case .ended: hover = nil
                 }
             }
+            .modifier(TimelinePanning(offset: $offset, maxOffset: maxOffset, secondsPerPoint: span / Double(plotW), isHovering: hover != nil))
         }
         .padding(8)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))

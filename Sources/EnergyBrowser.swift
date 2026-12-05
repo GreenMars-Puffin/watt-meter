@@ -289,7 +289,7 @@ struct EnergyBrowserView: View {
                 }
             }
 
-            EnergyChart(store: store, name: name, start: start, end: end)
+            EnergyChart(store: store, name: name, start: start, end: end, offset: $offset, maxOffset: maxOffset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if maxOffset > 0 {
@@ -376,6 +376,8 @@ struct EnergyChart: View {
     let name: String
     let start: Double
     let end: Double
+    @Binding var offset: Double
+    let maxOffset: Double
     @State private var hover: CGPoint?
 
     private let leftInset: CGFloat = 46
@@ -503,6 +505,7 @@ struct EnergyChart: View {
                 case .ended: hover = nil
                 }
             }
+            .modifier(TimelinePanning(offset: $offset, maxOffset: maxOffset, secondsPerPoint: (end - start) / Double(max(10, geo.size.width - leftInset)), isHovering: hover != nil))
         }
         .padding(8)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))

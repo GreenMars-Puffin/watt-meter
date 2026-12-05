@@ -723,6 +723,49 @@ private struct BatteryTimelineChart: View {
     }
 }
 
+/// Lets a time chart be moved through its history by scrolling (trackpad or
+/// mouse wheel) while the pointer is over it, or by dragging it.
+struct TimelinePanning: ViewModifier {
+    /// Seconds the chart's right edge sits before now.
+    @Binding var offset: Double
+    let maxOffset: Double
+    let secondsPerPoint: Double
+    let isHovering: Bool
+    @State private var dragStartOffset: Double?
+    @StateObject private var scroll = ScrollWheelMonitor()
+
+    private func install() {
+        let maxOffset = maxOffset
+        let secondsPerPoint = secondsPerPoint
+        let binding = $offset
+        scroll.onScroll = { points in
+            let current = min(binding.wrappedValue, maxOffset)
+            binding.wrappedValue = min(maxOffset, max(0, current + points * secondsPerPoint))
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        let base = dragStartOffset ?? min(offset, maxOffset)
+                        dragStartOffset = base
+                        offset = min(maxOffset, max(0, base + Double(value.translation.width) * secondsPerPoint))
+                    }
+                    .onEnded { _ in dragStartOffset = nil }
+            )
+            .onAppear {
+                install()
+                scroll.start()
+            }
+            .onDisappear { scroll.stop() }
+            .onChange(of: isHovering, initial: true) { _, inside in scroll.isOverChart = inside }
+            .onChange(of: secondsPerPoint) { _, _ in install() }
+            .onChange(of: maxOffset) { _, _ in install() }
+    }
+}
+
 /// Passes trackpad and mouse-wheel scrolling over the chart to a handler.
 /// SwiftUI has no scroll-wheel gesture, so this watches the app's own events.
 final class ScrollWheelMonitor: ObservableObject {
