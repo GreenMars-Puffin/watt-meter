@@ -629,6 +629,39 @@ final class EnergyStore: ObservableObject {
         return AppRate(name: Self.totalKey, bundlePath: nil, watts: recent.average, twoMinuteAverage: two.average, hourAverage: hour.average, dayWh: day.wattHours)
     }
 
+    struct PowerBucket {
+        var time: Double = 0
+        var wattsIn: Double = 0
+        var wattsOut: Double = 0
+        var battery: Double = 0
+        var count: Int = 0
+    }
+
+    /// Average power in, power out and battery flow per bucket, for the live chart.
+    func powerBuckets(start: Double, end: Double, count: Int) -> [PowerBucket] {
+        guard count > 0, end > start else { return [] }
+        var out = [PowerBucket](repeating: PowerBucket(), count: count)
+        let width = (end - start) / Double(count)
+        for b in 0..<count { out[b].time = start + (Double(b) + 0.5) * width }
+        let lo = Self.lowerBound(times, start)
+        let hi = Self.lowerBound(times, end)
+        guard lo < hi else { return out }
+        for i in lo..<hi {
+            let b = min(count - 1, max(0, Int((times[i] - start) / width)))
+            out[b].wattsIn += Double(sysIn[i])
+            out[b].wattsOut += Double(sysOut[i])
+            out[b].battery += Double(battery[i])
+            out[b].count += 1
+        }
+        for b in 0..<count where out[b].count > 0 {
+            let n = Double(out[b].count)
+            out[b].wattsIn /= n
+            out[b].wattsOut /= n
+            out[b].battery /= n
+        }
+        return out
+    }
+
     /// The battery level at each change within the stored day of samples.
     func levelChangePoints() -> LevelHistory {
         var out = LevelHistory()

@@ -67,6 +67,31 @@ struct ChargerRecord: Codable, Equatable {
     var bestWatts: Double
     var bestWattsLowSOC: Double
     var recentPeaks: [Double]
+    // Added later; optional so earlier files still load.
+    var ratedWatts: Int?
+    var offers: [String]?
+    var cable: String?
+    var negotiation: String?
+
+    /// The name to show: the user's own, or a description of the charger.
+    var displayName: String {
+        if !nickname.isEmpty { return nickname }
+        if let rated = ratedWatts, rated > 0 { return "\(rated) W charger" }
+        return summary.isEmpty ? "Charger" : summary
+    }
+
+    /// Recent output as a share of the best this charger has delivered.
+    var healthRatio: Double? {
+        guard bestWatts > 5, let typical = typicalWatts else { return nil }
+        return min(1, typical / bestWatts)
+    }
+
+    var healthLabel: String {
+        guard let ratio = healthRatio else { return "Not enough data" }
+        if ratio >= 0.9 { return "Good" }
+        if ratio >= 0.7 { return "Fair" }
+        return "Weak"
+    }
 
     var typicalWatts: Double? {
         guard !recentPeaks.isEmpty else { return nil }
@@ -165,6 +190,8 @@ final class InsightsEngine: ObservableObject {
     private var recentIn: [Double] = []
     private var recentCurrent: [Double] = []
     private var currentKey: String?
+    /// Bumped when charger names or assignments change, so views refresh.
+    @Published private(set) var chargerRevision = 0
     private var pendingOpenCharge: ChargeSession?
     private var lastChargeSave = Date.distantPast
     private var importingCharges = false
@@ -241,11 +268,73 @@ final class InsightsEngine: ObservableObject {
     }
 
     func setNickname(_ name: String) {
-        guard let key = currentKey, var r = records[key] else { return }
-        r.nickname = name
+        guard let key = currentKey else { return }
+        rename(chargerKey: key, to: name)
+    }
+
+    /// Every remembered charger, most recently used first.
+    var allChargers: [ChargerRecord] {
+        records.values.sorted { $0.lastSeen > $1.lastSeen }
+    }
+
+    var currentChargerKey: String? { currentKey }
+
+    func charger(forKey key: String) -> ChargerRecord? { records[key] }
+
+    /// Renames a charger and relabels the charges recorded against it.
+    func rename(chargerKey key: String, to name: String) {
+        guard var r = records[key] else { return }
+        r.nickname = name.trimmingCharacters(in: .whitespacesAndNewlines)
         records[key] = r
-        record = r
+        if currentKey == key { record = r }
+        for i in charges.indices where charges[i].chargerKey == key {
+            charges[i].charger = r.displayName
+        }
+        if var current = currentCharge, current.chargerKey == key {
+            current.charger = r.displayName
+            currentCharge = current
+        }
         Storage.save(records, to: "chargers.json")
+        saveCharges()
+        chargerRevision += 1
+    }
+
+    /// Removes a charger's record. Its charges stay in the history, unassigned.
+    func forget(chargerKey key: String) {
+        guard key != currentKey else { return }
+        records[key] = nil
+        for i in charges.indices where charges[i].chargerKey == key {
+            charges[i].chargerKey = nil
+        }
+        Storage.save(records, to: "chargers.json")
+        saveCharges()
+        chargerRevision += 1
+    }
+
+    /// Records which charger a past charge used, or clears it with nil.
+    func assign(sessionID: Double, toChargerKey key: String?) {
+        let name = key.flatMap { records[$0]?.displayName } ?? ""
+        if let i = charges.firstIndex(where: { $0.id == sessionID }) {
+            charges[i].chargerKey = key
+            charges[i].charger = name
+        } else if var current = currentCharge, current.id == sessionID {
+            current.chargerKey = key
+            current.charger = name
+            currentCharge = current
+        }
+        saveCharges()
+        chargerRevision += 1
+    }
+
+    /// Charges recorded against one charger, newest first.
+    func charges(forChargerKey key: String) -> [ChargeSession] {
+        let all = charges + (currentCharge.map { [$0] } ?? [])
+        return all.filter { $0.isCharge && $0.chargerKey == key }.reversed()
+    }
+
+    /// Charges with no charger recorded, newest first.
+    var unassignedCharges: [ChargeSession] {
+        charges.filter { $0.isCharge && $0.chargerKey == nil }.reversed()
     }
 
     // MARK: - Ingest
@@ -319,6 +408,14 @@ final class InsightsEngine: ObservableObject {
                 recordsDirty = true
             }
             r.summary = "\(snap.charger.ratedWatts) W · \(snap.charger.negotiationLabel)"
+            r.ratedWatts = snap.charger.ratedWatts
+            r.negotiation = snap.charger.negotiationLabel
+            r.offers = snap.charger.options.map { String(format: "%.0f V · %.2f A · %.0f W", $0.voltageV, $0.maxCurrentA, $0.maxPowerW) }
+            if let cable = snap.charger.cable {
+                r.cable = cable.hasEMarker
+                    ? String(format: "%@, %.0f A, up to %d W", cable.typeDescription, cable.maxCurrentA, cable.maxPowerW)
+                    : "No identification chip (3 A, up to 60 W)"
+            }
             r.lastSeen = now
             if recentIn.count >= 3 {
                 if sustainedIn > r.bestWatts + 0.2 { r.bestWatts = sustainedIn; recordsDirty = true }
@@ -480,9 +577,11 @@ final class InsightsEngine: ObservableObject {
             }
             if snap.batteryWatts > 0 { c.wattHours += snap.batteryWatts * seconds / 3600.0 }
             c.peakWatts = max(c.peakWatts, session?.peakIn ?? 0)
-            if snap.charger.ratedWatts > 0 {
-                let name = record?.nickname ?? ""
-                c.charger = name.isEmpty ? "\(snap.charger.ratedWatts) W" : name
+            if let key = currentKey, let r = records[key] {
+                c.chargerKey = key
+                c.charger = r.displayName
+            } else if snap.charger.ratedWatts > 0, c.chargerKey == nil {
+                c.charger = "\(snap.charger.ratedWatts) W"
             }
             if snap.fullyCharged || snap.batteryPercent >= 100 {
                 c.reachedFull = true

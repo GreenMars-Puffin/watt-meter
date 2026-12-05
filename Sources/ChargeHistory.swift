@@ -28,6 +28,8 @@ struct ChargeSession: Codable, Identifiable, Equatable {
     /// Time the Mac was awake and being measured during the session.
     var awakeSeconds: Double
     var charger: String
+    /// Which remembered charger this was, when known. Can be corrected by hand.
+    var chargerKey: String?
     var cycleCount: Int?
     /// Rebuilt from the macOS power log rather than measured by this app.
     var imported: Bool

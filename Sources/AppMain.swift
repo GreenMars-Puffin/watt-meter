@@ -79,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let monitor = PowerMonitor()
     private let prefs = PreferencesStore()
     private let store = EnergyStore()
-    private lazy var detail = DetailWindow(store: store, insights: monitor.insights)
+    private lazy var detail = DetailWindow(monitor: monitor, store: store, insights: monitor.insights)
     private var appearanceObservation: NSKeyValueObservation?
     private var eventMonitor: Any?
 
@@ -124,6 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onOpenBattery: { [weak self] in
                     self?.closePopover()
                     self?.detail.show(.battery)
+                },
+                onOpenSection: { [weak self] section in
+                    self?.closePopover()
+                    self?.detail.show(section)
                 },
                 onQuit: { NSApp.terminate(nil) }
             )

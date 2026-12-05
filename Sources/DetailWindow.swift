@@ -2,22 +2,37 @@ import AppKit
 import SwiftUI
 
 enum DetailSection: String, CaseIterable, Identifiable {
+    case live
     case usage
+    case charger
     case battery
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .live: return "Live"
         case .usage: return "Power Usage"
+        case .charger: return "Charger"
         case .battery: return "Battery History"
         }
     }
 
     var symbol: String {
         switch self {
+        case .live: return "waveform.path.ecg"
         case .usage: return "bolt.fill"
+        case .charger: return "powerplug.fill"
         case .battery: return "battery.75percent"
+        }
+    }
+
+    var shortcut: KeyEquivalent {
+        switch self {
+        case .live: return "1"
+        case .usage: return "2"
+        case .charger: return "3"
+        case .battery: return "4"
         }
     }
 }
@@ -30,6 +45,7 @@ final class DetailState: ObservableObject {
 /// browser and the battery history beneath it.
 struct DetailRootView: View {
     @ObservedObject var state: DetailState
+    @ObservedObject var monitor: PowerMonitor
     @ObservedObject var store: EnergyStore
     @ObservedObject var insights: InsightsEngine
     @ObservedObject var browserState: BrowserState
@@ -45,20 +61,18 @@ struct DetailRootView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 340)
-                .help("Switch view (⌘1 and ⌘2)")
+                .frame(width: 560)
+                .help("Switch view (⌘1 to ⌘4)")
 
                 Spacer()
 
                 // Invisible buttons that carry the keyboard shortcuts.
-                Button("") { state.section = .usage }
-                    .keyboardShortcut("1", modifiers: .command)
-                    .opacity(0)
-                    .frame(width: 0, height: 0)
-                Button("") { state.section = .battery }
-                    .keyboardShortcut("2", modifiers: .command)
-                    .opacity(0)
-                    .frame(width: 0, height: 0)
+                ForEach(DetailSection.allCases) { section in
+                    Button("") { state.section = section }
+                        .keyboardShortcut(section.shortcut, modifiers: .command)
+                        .opacity(0)
+                        .frame(width: 0, height: 0)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -66,8 +80,15 @@ struct DetailRootView: View {
             Divider()
 
             switch state.section {
+            case .live:
+                LiveDetailView(monitor: monitor, store: store, insights: insights) { name in
+                    browserState.selected = name
+                    state.section = .usage
+                }
             case .usage:
                 EnergyBrowserView(store: store, state: browserState)
+            case .charger:
+                ChargerDetailView(monitor: monitor, insights: insights)
             case .battery:
                 BatteryHistoryView(insights: insights, store: store)
             }
@@ -83,10 +104,12 @@ final class DetailWindow: NSObject {
     private var window: NSWindow?
     private let state = DetailState()
     private let browserState = BrowserState()
+    private let monitor: PowerMonitor
     private let store: EnergyStore
     private let insights: InsightsEngine
 
-    init(store: EnergyStore, insights: InsightsEngine) {
+    init(monitor: PowerMonitor, store: EnergyStore, insights: InsightsEngine) {
+        self.monitor = monitor
         self.store = store
         self.insights = insights
     }
@@ -107,7 +130,7 @@ final class DetailWindow: NSObject {
             w.title = "WattMeter"
             w.isReleasedWhenClosed = false
             w.contentViewController = NSHostingController(
-                rootView: DetailRootView(state: state, store: store, insights: insights, browserState: browserState)
+                rootView: DetailRootView(state: state, monitor: monitor, store: store, insights: insights, browserState: browserState)
             )
             w.setContentSize(NSSize(width: 1100, height: 800))
             w.center()

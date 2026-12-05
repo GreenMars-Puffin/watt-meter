@@ -8,6 +8,7 @@ struct PopoverView: View {
     let onOpenApp: (String?) -> Void
     let onExport: () -> Void
     let onOpenBattery: () -> Void
+    var onOpenSection: (DetailSection) -> Void = { _ in }
     let onQuit: () -> Void
     @AppStorage("WattMeter.popoverTab") private var tabRaw = PopoverTab.live.rawValue
 
@@ -42,10 +43,15 @@ struct PopoverView: View {
             case .live:
                 metricsRow
                 historyChart
+                Button("Open live view…") { onOpenSection(.live) }
+                    .buttonStyle(.link)
+                    .font(.system(size: 11))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 4)
                 SessionCardView(session: insights.session, snap: snap)
                 detailsFooter
             case .charger:
-                ChargerTabView(snap: snap, insights: insights)
+                ChargerTabView(snap: snap, insights: insights, onOpenDetail: { onOpenSection(.charger) })
             case .apps:
                 AppsTabView(store: store, onOpen: onOpenApp)
             case .battery:

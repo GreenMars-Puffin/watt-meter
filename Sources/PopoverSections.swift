@@ -126,11 +126,65 @@ struct SessionCardView: View {
 
 // MARK: - Charger
 
+/// A name shown as plain right-aligned text with a pencil. The pencil turns it
+/// into a text field; the check mark (or Return) saves and turns it back.
+struct NameEditor: View {
+    let name: String
+    let placeholder: String
+    var fontSize: CGFloat = 11
+    let onSave: (String) -> Void
+    @State private var editing = false
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if editing {
+                TextField(placeholder, text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: fontSize))
+                    .focused($focused)
+                    .onSubmit(save)
+                Button(action: save) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: fontSize + 3))
+                        .foregroundStyle(.green)
+                }
+                .buttonStyle(.plain)
+                .help("Save the name")
+            } else {
+                Spacer(minLength: 0)
+                Text(name.isEmpty ? placeholder : name)
+                    .font(.system(size: fontSize, weight: .medium))
+                    .foregroundStyle(name.isEmpty ? .secondary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Button {
+                    draft = name
+                    editing = true
+                    focused = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: fontSize))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Edit the name")
+            }
+        }
+    }
+
+    private func save() {
+        onSave(draft)
+        editing = false
+        focused = false
+    }
+}
+
 struct ChargerTabView: View {
     let snap: PowerSnapshot
     @ObservedObject var insights: InsightsEngine
-    @State private var nickname = ""
-    @State private var editingKey = ""
+    var onOpenDetail: () -> Void = {}
 
     private var charger: ChargerInfo { snap.charger }
 
@@ -148,6 +202,11 @@ struct ChargerTabView: View {
                 profileCard
                 identityCard
                 cableCard
+                Button("Open charger details and history…", action: onOpenDetail)
+                    .buttonStyle(.link)
+                    .font(.system(size: 11))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 4)
             }
         }
     }
@@ -246,17 +305,13 @@ struct ChargerTabView: View {
             }
 
             if let record = insights.record {
-                HStack {
+                HStack(spacing: 8) {
                     Text("Name")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    TextField("Give it a name", text: $nickname)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11))
-                        .onSubmit { insights.setNickname(nickname) }
+                    NameEditor(name: record.nickname, placeholder: "Not named yet") { insights.setNickname($0) }
+                        .id(record.key)
                 }
-                .onAppear { sync(record) }
-                .onChange(of: record.key) { _, _ in sync(record) }
 
                 InfoRow(label: "Seen", value: "\(record.sessions) session\(record.sessions == 1 ? "" : "s") with this cable")
                 let typical = record.typicalWatts.map { String(format: " · usually %.0f W", $0) } ?? ""
@@ -266,13 +321,6 @@ struct ChargerTabView: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private func sync(_ record: ChargerRecord) {
-        if editingKey != record.key {
-            editingKey = record.key
-            nickname = record.nickname
         }
     }
 
