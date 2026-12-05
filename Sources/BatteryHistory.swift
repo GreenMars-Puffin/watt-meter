@@ -752,34 +752,3 @@ final class ScrollWheelMonitor: ObservableObject {
 
     deinit { stop() }
 }
-
-final class BatteryHistoryWindow: NSObject {
-    private var window: NSWindow?
-    private let insights: InsightsEngine
-    private let store: EnergyStore
-
-    init(insights: InsightsEngine, store: EnergyStore) {
-        self.insights = insights
-        self.store = store
-    }
-
-    func show() {
-        if window == nil {
-            let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 1040, height: 760),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
-            w.title = "WattMeter — Battery History"
-            w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView: BatteryHistoryView(insights: insights, store: store))
-            w.setContentSize(NSSize(width: 1040, height: 760))
-            w.center()
-            window = w
-        }
-        insights.refreshLidFromLog()
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-    }
-}

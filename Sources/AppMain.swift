@@ -79,8 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let monitor = PowerMonitor()
     private let prefs = PreferencesStore()
     private let store = EnergyStore()
-    private lazy var browser = EnergyBrowserWindow(store: store)
-    private lazy var batteryHistory = BatteryHistoryWindow(insights: monitor.insights, store: store)
+    private lazy var detail = DetailWindow(store: store, insights: monitor.insights)
     private var appearanceObservation: NSKeyValueObservation?
     private var eventMonitor: Any?
 
@@ -119,12 +118,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store,
                 onOpenApp: { [weak self] name in
                     self?.closePopover()
-                    self?.browser.show(selecting: name)
+                    self?.detail.show(.usage, selecting: name)
                 },
                 onExport: { [weak self] in self?.exportCSV() },
                 onOpenBattery: { [weak self] in
                     self?.closePopover()
-                    self?.batteryHistory.show()
+                    self?.detail.show(.battery)
                 },
                 onQuit: { NSApp.terminate(nil) }
             )

@@ -536,34 +536,3 @@ struct EnergyChart: View {
         return max(0.1, nice * magnitude)
     }
 }
-
-final class EnergyBrowserWindow: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
-    private let state = BrowserState()
-    private let store: EnergyStore
-
-    init(store: EnergyStore) {
-        self.store = store
-    }
-
-    func show(selecting name: String?) {
-        if let name { state.selected = name }
-        if window == nil {
-            let w = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 1100, height: 600),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
-            w.title = "WattMeter — App Power"
-            w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView: EnergyBrowserView(store: store, state: state))
-            w.setContentSize(NSSize(width: 1100, height: 600))
-            w.center()
-            w.delegate = self
-            window = w
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-    }
-}
