@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 enum DetailSection: String, CaseIterable, Identifiable {
+    // Same order as the tabs in the menu bar popover.
     case live
-    case usage
     case charger
+    case usage
     case battery
 
     var id: String { rawValue }
@@ -30,8 +31,8 @@ enum DetailSection: String, CaseIterable, Identifiable {
     var shortcut: KeyEquivalent {
         switch self {
         case .live: return "1"
-        case .usage: return "2"
-        case .charger: return "3"
+        case .charger: return "2"
+        case .usage: return "3"
         case .battery: return "4"
         }
     }
