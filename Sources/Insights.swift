@@ -147,6 +147,14 @@ final class InsightsEngine: ObservableObject {
     @Published private(set) var charges: [ChargeSession] = []
     /// The session happening now: a charge if plugged in, a drain if on battery.
     @Published private(set) var currentCharge: ChargeSession?
+    /// Times the lid was shut, oldest first. The last one has no end while it is still shut.
+    @Published private(set) var lidClosed: [LidInterval] = []
+    /// The battery level over time. Not published itself (it changes often); views watch levelRevision.
+    private(set) var levels = LevelHistory()
+    @Published private(set) var levelRevision = 0
+    private var levelsDirty = false
+    private var lastLevelSave = Date.distantPast
+    private var needsLevelBackfill = false
 
     private var records: [String: ChargerRecord] = [:]
     private var recordsDirty = false
@@ -170,9 +178,22 @@ final class InsightsEngine: ObservableObject {
     init() {
         records = Storage.load([String: ChargerRecord].self, from: "chargers.json") ?? [:]
         healthLog = Storage.load([HealthPoint].self, from: "health.json") ?? []
+        if let stored = Storage.load(LevelHistory.self, from: "level-history.json") {
+            levels = stored
+        } else {
+            // First run: seed the level curve from the macOS power log.
+            needsLevelBackfill = true
+            ChargeHistoryImporter.importLevels { [weak self] imported in
+                guard let self else { return }
+                self.levels = self.levels.merged(with: imported)
+                self.levelRevision += 1
+                self.saveLevels()
+            }
+        }
         if let log = Storage.load(BatteryLog.self, from: "battery-history.json") {
             charges = log.sessions
             pendingOpenCharge = log.open
+            lidClosed = log.lidClosed ?? []
         } else {
             // First run: seed the history from the macOS power log. Nothing is
             // saved until it finishes, so an early quit retries the import.
@@ -211,6 +232,7 @@ final class InsightsEngine: ObservableObject {
 
     func flush() {
         saveCharges()
+        if levelsDirty { saveLevels() }
         finishSession()
         if recordsDirty {
             Storage.save(records, to: "chargers.json")
@@ -252,6 +274,8 @@ final class InsightsEngine: ObservableObject {
             record = nil
         }
         prevResetTotal = snap.hardResetTotal
+        trackLid(closed: snap.lidClosed, now: now)
+        trackLevel(snap: snap, now: now)
 
         guard var s = session, !snap.settling else { return }
         let hours = dt / 3600.0
@@ -329,6 +353,79 @@ final class InsightsEngine: ObservableObject {
         if now.timeIntervalSince(lastHealthUpdate) > 300 {
             lastHealthUpdate = now
             updateHealth(snap: snap, now: now)
+        }
+    }
+
+    // MARK: - Level history
+
+    private func trackLevel(snap: PowerSnapshot, now: Date) {
+        guard snap.rawMaxMAh > 0 || snap.batteryPercent > 0 else { return }
+        let time = now.timeIntervalSince1970
+        if let lastT = levels.t.last, let lastP = levels.p.last, let lastA = levels.a.last {
+            let changed = lastP != snap.batteryPercent || lastA != snap.externalConnected
+            guard changed || time - lastT >= 600 else { return }
+            guard time > lastT else { return }
+        }
+        levels.append(time: time, percent: snap.batteryPercent, onAC: snap.externalConnected)
+        levelsDirty = true
+        levelRevision += 1
+        if now.timeIntervalSince(lastLevelSave) > 300 {
+            saveLevels()
+        }
+    }
+
+    /// Adds the fine-grained readings the app already holds for the last day.
+    /// Only needed once, when the level history is first created.
+    func backfillLevels(_ recent: LevelHistory) {
+        guard needsLevelBackfill, recent.count > 0 else { return }
+        needsLevelBackfill = false
+        levels = levels.merged(with: recent)
+        levelRevision += 1
+        saveLevels()
+    }
+
+    private func saveLevels() {
+        lastLevelSave = Date()
+        levelsDirty = false
+        // Keep two years.
+        let cutoff = Date().timeIntervalSince1970 - 2 * 365 * 86_400
+        let drop = levels.lowerBound(cutoff)
+        if drop > 0 {
+            levels.t.removeFirst(drop)
+            levels.p.removeFirst(drop)
+            levels.a.removeFirst(drop)
+        }
+        Storage.save(levels, to: "level-history.json")
+    }
+
+    // MARK: - Lid history
+
+    private var lidRefreshRunning = false
+
+    private func trackLid(closed: Bool, now: Date) {
+        let openIndex = lidClosed.lastIndex { $0.end == nil }
+        if closed, openIndex == nil {
+            lidClosed.append(LidInterval(start: now, end: nil))
+        } else if !closed, let index = openIndex {
+            lidClosed[index].end = now
+            lidClosed = LidInterval.merged(lidClosed, now: now)
+        }
+    }
+
+    /// Fills in lid closes and opens that happened while the Mac was asleep,
+    /// from the macOS power log. Called at launch and after each wake.
+    func refreshLidFromLog() {
+        guard !lidRefreshRunning else { return }
+        lidRefreshRunning = true
+        let closedNow = PowerMonitor.readLidClosed()
+        ChargeHistoryImporter.importLidIntervals(lidClosedNow: closedNow) { [weak self] imported in
+            guard let self else { return }
+            self.lidRefreshRunning = false
+            let merged = LidInterval.merged(self.lidClosed + imported)
+            if merged != self.lidClosed {
+                self.lidClosed = merged
+                self.saveCharges()
+            }
         }
     }
 
@@ -418,7 +515,7 @@ final class InsightsEngine: ObservableObject {
     private func saveCharges() {
         lastChargeSave = Date()
         guard !importingCharges else { return }
-        Storage.save(BatteryLog(sessions: charges, open: currentCharge), to: "battery-history.json")
+        Storage.save(BatteryLog(sessions: charges, open: currentCharge, lidClosed: lidClosed), to: "battery-history.json")
     }
 
     private func finishSession() {

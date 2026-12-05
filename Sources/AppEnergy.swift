@@ -211,6 +211,8 @@ final class EnergyStore: ObservableObject {
     private var lastFlush = Date()
     private var lastTrim = Date()
     var snapshotProvider: (() -> PowerSnapshot)?
+    /// Called once on the main thread after stored history has been read.
+    var onLoaded: (() -> Void)?
 
     private var samplesDirectory: URL {
         let dir = Storage.directory.appendingPathComponent("samples", isDirectory: true)
@@ -243,6 +245,7 @@ final class EnergyStore: ObservableObject {
                     self.append(time: row.time, wattsIn: row.wattsIn, wattsOut: row.wattsOut, battery: row.battery, percent: row.percent, apps: apps, bundles: [:], persist: false)
                 }
                 self.revision += 1
+                self.onLoaded?()
                 self.startTimer()
             }
         }
@@ -626,19 +629,15 @@ final class EnergyStore: ObservableObject {
         return AppRate(name: Self.totalKey, bundlePath: nil, watts: recent.average, twoMinuteAverage: two.average, hourAverage: hour.average, dayWh: day.wattHours)
     }
 
-    /// Battery level (percent) at stored samples, bucketed for charting.
-    func levelBuckets(start: Double, end: Double, count: Int) -> [ChartBucket] {
-        guard count > 0, end > start else { return [] }
-        var out = [ChartBucket](repeating: ChartBucket(), count: count)
-        let width = (end - start) / Double(count)
-        for b in 0..<count { out[b].time = start + (Double(b) + 0.5) * width }
-        let lo = Self.lowerBound(times, start)
-        let hi = Self.lowerBound(times, end)
-        guard lo < hi else { return out }
-        for i in lo..<hi {
-            let b = min(count - 1, max(0, Int((times[i] - start) / width)))
-            out[b].sum += Double(percent[i])
-            out[b].count += 1
+    /// The battery level at each change within the stored day of samples.
+    func levelChangePoints() -> LevelHistory {
+        var out = LevelHistory()
+        for i in 0..<times.count {
+            let pct = Int(percent[i])
+            let onAC = sysIn[i] > 0.5
+            if let lastP = out.p.last, let lastA = out.a.last, let lastT = out.t.last,
+               lastP == pct, lastA == onAC, times[i] - lastT < 600 { continue }
+            out.append(time: times[i], percent: pct, onAC: onAC)
         }
         return out
     }

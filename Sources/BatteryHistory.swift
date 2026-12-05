@@ -41,6 +41,7 @@ struct BatteryHistoryView: View {
     @AppStorage(BatteryLayerKeys.partial) private var showPartial = true
     @AppStorage(BatteryLayerKeys.drain) private var showDrain = true
     @AppStorage(BatteryLayerKeys.capacity) private var showCapacity = true
+    @AppStorage(BatteryLayerKeys.lid) private var showLid = true
 
     private static let rowFormat: DateFormatter = {
         let f = DateFormatter()
@@ -96,18 +97,25 @@ struct BatteryHistoryView: View {
                 LayerToggle(title: "Partial charges", color: BatteryPalette.partial, isOn: $showPartial)
                 LayerToggle(title: "Drains", color: BatteryPalette.drain, isOn: $showDrain)
                 LayerToggle(title: "Capacity at full", color: BatteryPalette.capacity, isOn: $showCapacity)
+                LayerToggle(title: "Lid closed", color: BatteryPalette.lid, isOn: $showLid)
             }
 
-            tiles(inRange)
+            tiles(inRange, start: start, end: min(end, now))
 
             BatteryTimelineChart(
                 store: store,
                 sessions: shown,
+                allSessions: all,
+                levels: insights.levels,
+                showFull: showFull,
+                showPartial: showPartial,
+                showDrain: showDrain,
                 start: start,
                 end: end,
                 currentID: current?.id,
                 selectedID: $selectedID,
                 showCapacity: showCapacity,
+                lidClosed: showLid ? insights.lidClosed : [],
                 offset: $offset,
                 maxOffset: maxOffset
             )
@@ -156,7 +164,37 @@ struct BatteryHistoryView: View {
 
     // MARK: - Summary tiles
 
-    private func tiles(_ sessions: [ChargeSession]) -> some View {
+    private func tiles(_ sessions: [ChargeSession], start: Double, end: Double) -> some View {
+        let windowStart = Date(timeIntervalSince1970: max(start, insights.charges.first?.start.timeIntervalSince1970 ?? start))
+        let windowEnd = Date(timeIntervalSince1970: end)
+        let windowSeconds = max(1, windowEnd.timeIntervalSince(windowStart))
+        let closedSeconds = LidInterval.closedSeconds(insights.lidClosed, from: windowStart, to: windowEnd)
+        // Drain rate on battery with the lid shut and with it open, from the level history.
+        let levels = insights.levels
+        var shutDrop = 0.0, shutHours = 0.0, openDrop = 0.0, openHours = 0.0
+        let lo = max(1, levels.lowerBound(windowStart.timeIntervalSince1970))
+        let hi = min(levels.count, levels.lowerBound(windowEnd.timeIntervalSince1970))
+        if lo < hi {
+            for i in lo..<hi where !levels.a[i] && !levels.a[i - 1] {
+                let dt = levels.t[i] - levels.t[i - 1]
+                guard dt > 0, dt <= 6 * 3600 else { continue }
+                let drop = Double(max(0, levels.p[i - 1] - levels.p[i]))
+                let middle = Date(timeIntervalSince1970: (levels.t[i] + levels.t[i - 1]) / 2)
+                if LidInterval.isClosed(insights.lidClosed, at: middle) {
+                    shutDrop += drop
+                    shutHours += dt / 3600.0
+                } else {
+                    openDrop += drop
+                    openHours += dt / 3600.0
+                }
+            }
+        }
+        let lidNote: String
+        if shutHours > 0.5, openHours > 0.5 {
+            lidNote = String(format: "drain %.1f %%/h shut · %.1f open", shutDrop / shutHours, openDrop / openHours)
+        } else {
+            lidNote = String(format: "%.0f%% of the period", closedSeconds / windowSeconds * 100)
+        }
         let chargeSessions = sessions.filter(\.isCharge)
         let drains = sessions.filter { !$0.isCharge }
         let full = chargeSessions.filter(\.reachedFull).count
@@ -175,6 +213,7 @@ struct BatteryHistoryView: View {
             HistoryTile(title: "LOWEST LEVEL", value: lowest.map { "\($0)%" } ?? "—", note: typicalPlug.map { "usually plugged in at \($0)%" } ?? "—")
             HistoryTile(title: "ENERGY ADDED", value: added >= 0.5 ? formatEnergy(added) : "—", note: "measured charges only")
             HistoryTile(title: "ENERGY USED", value: used >= 0.5 ? formatEnergy(used) : "—", note: "measured drains only")
+            HistoryTile(title: "LID CLOSED", value: closedSeconds >= 60 ? formatDuration(minutes: Int(closedSeconds / 60)) : "—", note: lidNote)
         }
     }
 
@@ -205,6 +244,11 @@ struct BatteryHistoryView: View {
         }
         if let mAh0 = s.startMAh, let mAh1 = s.endMAh { facts.append(("Charge", String(format: "%.0f → %.0f mAh", mAh0, mAh1))) }
         if let cycles = s.cycleCount { facts.append(("Cycle count", "\(cycles)")) }
+        let lidSeconds = LidInterval.closedSeconds(insights.lidClosed, from: s.start, to: s.end)
+        if lidSeconds >= 60 {
+            let share = s.duration > 0 ? Int((lidSeconds / s.duration * 100).rounded()) : 0
+            facts.append(("Lid closed", "\(formatDuration(minutes: Int(lidSeconds / 60))) (\(share)%)"))
+        }
         if s.imported { facts.append(("Source", "macOS power log")) }
 
         let color = BatteryPalette.color(for: s)
@@ -383,17 +427,23 @@ private struct HistoryTile: View {
     }
 }
 
-/// Battery level against time. Each session is drawn from its starting level
-/// to the highest (charge) or lowest (drain) level it reached, then to where it
-/// ended. For the last 24 hours the measured level is overlaid as a fine line.
+/// Battery level against time, drawn from the recorded level history and
+/// coloured by what was happening (full charge, partial charge, drain).
+/// Sessions with no recorded readings are shown as a dashed outline.
 private struct BatteryTimelineChart: View {
     @ObservedObject var store: EnergyStore
     let sessions: [ChargeSession]
+    let allSessions: [ChargeSession]
+    let levels: LevelHistory
+    let showFull: Bool
+    let showPartial: Bool
+    let showDrain: Bool
     let start: Double
     let end: Double
     let currentID: Double?
     @Binding var selectedID: Double?
     let showCapacity: Bool
+    let lidClosed: [LidInterval]
     /// Seconds the view's right edge sits before now; scrolling and dragging change it.
     @Binding var offset: Double
     let maxOffset: Double
@@ -479,50 +529,117 @@ private struct BatteryTimelineChart: View {
                     plot.clip(to: Path(CGRect(x: left, y: 0, width: plotW, height: top + plotH + 1)))
                     let baseline = yFor(0)
 
-                    for s in sessions {
-                        let color = BatteryPalette.color(for: s)
-                        let t0 = s.start.timeIntervalSince1970
-                        let t1 = max(t0, min(s.extremeAt.timeIntervalSince1970, s.end.timeIntervalSince1970))
-                        let t2 = max(t1, s.end.timeIntervalSince1970)
-                        let p0 = CGPoint(x: xFor(t0), y: yFor(Double(s.startPercent)))
-                        let p1 = CGPoint(x: xFor(t1), y: yFor(Double(s.extremePercent)))
-                        let p2 = CGPoint(x: xFor(t2), y: yFor(Double(s.endPercent)))
-                        let isSelected = s.id == selectedID
-                        let isHovered = s.id == hovered?.id
-
-                        var area = Path()
-                        area.move(to: CGPoint(x: p0.x, y: baseline))
-                        area.addLine(to: p0)
-                        area.addLine(to: p1)
-                        area.addLine(to: p2)
-                        area.addLine(to: CGPoint(x: p2.x, y: baseline))
-                        area.closeSubpath()
-                        plot.fill(area, with: .color(color.opacity(isSelected ? 0.34 : (isHovered ? 0.26 : 0.15))))
-
-                        var line = Path()
-                        line.move(to: p0)
-                        line.addLine(to: p1)
-                        line.addLine(to: p2)
-                        let dash: [CGFloat] = s.id == currentID ? [4, 3] : []
-                        plot.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: isSelected ? 3 : 2, lineCap: .round, lineJoin: .round, dash: dash))
+                    // Lid-closed periods: a tinted band behind the level, with a solid strip along the top.
+                    let nowTime = Date().timeIntervalSince1970
+                    for interval in lidClosed {
+                        let a = max(start, interval.start.timeIntervalSince1970)
+                        let b = min(end, (interval.end?.timeIntervalSince1970 ?? nowTime))
+                        guard b > a else { continue }
+                        let x0 = xFor(a)
+                        let width = max(1, xFor(b) - x0)
+                        plot.fill(Path(CGRect(x: x0, y: top, width: width, height: plotH)), with: .color(BatteryPalette.lid.opacity(0.13)))
+                        plot.fill(Path(CGRect(x: x0, y: top, width: width, height: 4)), with: .color(BatteryPalette.lid.opacity(0.85)))
                     }
 
-                    // Measured level, available for the most recent day.
-                    let count = max(2, min(Int(plotW / 2), Int(span / 60)))
-                    let buckets = store.levelBuckets(start: start, end: end, count: count)
-                    let bucketSeconds = span / Double(count)
-                    var fine = Path()
-                    var lastTime: Double?
-                    for b in buckets where b.count > 0 {
-                        let p = CGPoint(x: xFor(b.time), y: yFor(b.average))
-                        if let lt = lastTime, b.time - lt <= max(180, bucketSeconds * 2.5) {
-                            fine.addLine(to: p)
-                        } else {
-                            fine.move(to: p)
+                    // Highlight the hovered and selected sessions as bands.
+                    for s in sessions where s.id == selectedID || s.id == hovered?.id {
+                        let x0 = xFor(s.start.timeIntervalSince1970)
+                        let x1 = xFor(s.end.timeIntervalSince1970)
+                        let band = CGRect(x: x0, y: top, width: max(2, x1 - x0), height: plotH)
+                        plot.fill(Path(band), with: .color(BatteryPalette.color(for: s).opacity(s.id == selectedID ? 0.16 : 0.09)))
+                    }
+
+                    // The recorded level. Each stretch takes the colour of what was
+                    // happening: full charge, partial charge or drain.
+                    let lo = max(0, levels.lowerBound(start) - 1)
+                    let hi = min(levels.count, levels.lowerBound(end) + 1)
+                    if hi - lo >= 2 {
+                        var sessionIndex = 0
+                        func colour(at time: Double, onAC: Bool) -> Color? {
+                            while sessionIndex < allSessions.count, allSessions[sessionIndex].end.timeIntervalSince1970 < time {
+                                sessionIndex += 1
+                            }
+                            if sessionIndex < allSessions.count {
+                                let s = allSessions[sessionIndex]
+                                if s.start.timeIntervalSince1970 <= time {
+                                    let on = s.isCharge ? (s.reachedFull ? showFull : showPartial) : showDrain
+                                    return on ? BatteryPalette.color(for: s) : nil
+                                }
+                            }
+                            if onAC { return (showFull || showPartial) ? BatteryPalette.partial : nil }
+                            return showDrain ? BatteryPalette.drain : nil
                         }
-                        lastTime = b.time
+
+                        // Thin out points that land on the same pixel when zoomed far out.
+                        var kept: [Int] = []
+                        var lastX: CGFloat = -10
+                        var lastP = -100
+                        for i in lo..<hi {
+                            let x = xFor(levels.t[i])
+                            if i == lo || i == hi - 1 || x - lastX >= 1 || abs(levels.p[i] - lastP) >= 2 || levels.a[i] != levels.a[max(lo, i - 1)] {
+                                kept.append(i)
+                                lastX = x
+                                lastP = levels.p[i]
+                            }
+                        }
+
+                        var runColor: Color?
+                        var line = Path()
+                        var area = Path()
+                        var runStartX: CGFloat = 0
+                        var runLastX: CGFloat = 0
+                        var runOpen = false
+                        func flush() {
+                            guard runOpen, let c = runColor else { runOpen = false; return }
+                            area.addLine(to: CGPoint(x: runLastX, y: baseline))
+                            area.addLine(to: CGPoint(x: runStartX, y: baseline))
+                            area.closeSubpath()
+                            plot.fill(area, with: .color(c.opacity(0.16)))
+                            plot.stroke(line, with: .color(c), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                            runOpen = false
+                        }
+                        for n in 1..<kept.count {
+                            let i0 = kept[n - 1]
+                            let i1 = kept[n]
+                            // A gap of hours with no reading (Mac off or log pruned) is left blank.
+                            let gap = levels.t[i1] - levels.t[i0]
+                            let p0 = CGPoint(x: xFor(levels.t[i0]), y: yFor(Double(levels.p[i0])))
+                            let p1 = CGPoint(x: xFor(levels.t[i1]), y: yFor(Double(levels.p[i1])))
+                            let c = gap > 6 * 3600 ? nil : colour(at: (levels.t[i0] + levels.t[i1]) / 2, onAC: levels.a[i1])
+                            if c != runColor || !runOpen {
+                                flush()
+                                runColor = c
+                                if c != nil {
+                                    line = Path()
+                                    area = Path()
+                                    line.move(to: p0)
+                                    area.move(to: p0)
+                                    runStartX = p0.x
+                                    runOpen = true
+                                }
+                            }
+                            if runOpen {
+                                line.addLine(to: p1)
+                                area.addLine(to: p1)
+                                runLastX = p1.x
+                            }
+                        }
+                        flush()
                     }
-                    plot.stroke(fine, with: .color(.primary.opacity(0.75)), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+
+                    // Sessions with no recorded readings fall back to a dashed outline.
+                    for s in sessions {
+                        let t0 = s.start.timeIntervalSince1970
+                        let t2 = max(t0, s.end.timeIntervalSince1970)
+                        let hasReadings = levels.lowerBound(t2 + 1) - levels.lowerBound(t0 - 1) >= 2
+                        guard !hasReadings else { continue }
+                        let t1 = max(t0, min(s.extremeAt.timeIntervalSince1970, t2))
+                        var outline = Path()
+                        outline.move(to: CGPoint(x: xFor(t0), y: yFor(Double(s.startPercent))))
+                        outline.addLine(to: CGPoint(x: xFor(t1), y: yFor(Double(s.extremePercent))))
+                        outline.addLine(to: CGPoint(x: xFor(t2), y: yFor(Double(s.endPercent))))
+                        plot.stroke(outline, with: .color(BatteryPalette.color(for: s)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round, dash: [4, 3]))
+                    }
 
                     // Capacity each time the pack reported full, on its own scale at the right.
                     let points = sessions.compactMap { s -> (Double, Double)? in
@@ -554,11 +671,16 @@ private struct BatteryTimelineChart: View {
                     }
                 }
 
-                if let hover, let s = hovered {
-                    let label = (s.isCharge ? (s.reachedFull ? "Full charge" : "Partial charge") : "On battery")
-                        + "  ·  " + Self.dayClock.string(from: s.start)
-                        + "  ·  \(s.startPercent) → \(s.extremePercent)%"
-                        + "  ·  " + formatDuration(minutes: Int(s.duration / 60))
+                if let hover, hover.x >= left, hover.x <= left + plotW, hovered != nil || !lidClosed.isEmpty {
+                    let hoverDate = Date(timeIntervalSince1970: start + Double((hover.x - left) / plotW) * span)
+                    let lidText = lidClosed.isEmpty ? "" : (LidInterval.isClosed(lidClosed, at: hoverDate) ? "lid closed" : "lid open")
+                    let sessionText = hovered.map { s in
+                        (s.isCharge ? (s.reachedFull ? "Full charge" : "Partial charge") : "On battery")
+                            + "  ·  " + Self.dayClock.string(from: s.start)
+                            + "  ·  \(s.startPercent) → \(s.extremePercent)%"
+                            + "  ·  " + formatDuration(minutes: Int(s.duration / 60))
+                    } ?? Self.dayClock.string(from: hoverDate)
+                    let label = lidText.isEmpty ? sessionText : sessionText + "  ·  " + lidText
                     Text(label)
                         .font(.system(size: 10.5, weight: .medium))
                         .monospacedDigit()
@@ -566,7 +688,7 @@ private struct BatteryTimelineChart: View {
                         .padding(.vertical, 3)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
                         .fixedSize()
-                        .position(x: min(max(hover.x, left + 150), geo.size.width - 150), y: top + 10)
+                        .position(x: min(max(hover.x, left + 170), geo.size.width - 170), y: top + 16)
                 }
             }
             .contentShape(Rectangle())
@@ -656,6 +778,7 @@ final class BatteryHistoryWindow: NSObject {
             w.center()
             window = w
         }
+        insights.refreshLidFromLog()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }

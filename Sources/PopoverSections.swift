@@ -454,6 +454,7 @@ enum BatteryPalette {
     static let partial = Color.blue
     static let drain = Color.orange
     static let capacity = Color.cyan
+    static let lid = Color.purple
 
     static func color(for session: ChargeSession) -> Color {
         if !session.isCharge { return drain }
@@ -466,6 +467,7 @@ enum BatteryLayerKeys {
     static let partial = "WattMeter.history.partial"
     static let drain = "WattMeter.history.drain"
     static let capacity = "WattMeter.history.capacity"
+    static let lid = "WattMeter.history.lid"
 }
 
 /// One-line description of a session's outcome, shared by the popover and the history window.

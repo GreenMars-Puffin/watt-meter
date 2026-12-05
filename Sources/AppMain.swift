@@ -144,6 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.updateStatusButton(with: snap)
         }
         monitor.start()
+        store.onLoaded = { [weak self] in
+            guard let self else { return }
+            self.monitor.insights.backfillLevels(self.store.levelChangePoints())
+        }
         store.start()
 
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -152,6 +156,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSWorkspace.didWakeNotification,
             object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleWillSleep),
+            name: NSWorkspace.willSleepNotification,
+            object: nil
+        )
+        monitor.insights.refreshLidFromLog()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -224,6 +235,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func handleWake() {
+        monitor.refresh()
+        // The power log takes a moment to record the wake.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.monitor.insights.refreshLidFromLog()
+        }
+    }
+
+    @objc private func handleWillSleep() {
+        // Catch a lid close before the Mac goes to sleep.
         monitor.refresh()
     }
 }

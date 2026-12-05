@@ -68,6 +68,7 @@ struct PowerSnapshot {
     let isLive: Bool
     let backlightWatts: Double?
     let storageWatts: Double?
+    let lidClosed: Bool
 
     /// Voltage lost between the charger's promised output and the Mac's input.
     var lineDropV: Double? {
@@ -122,7 +123,8 @@ struct PowerSnapshot {
         telemetryStale: false,
         isLive: false,
         backlightWatts: nil,
-        storageWatts: nil
+        storageWatts: nil,
+        lidClosed: false
     )
 }
 
@@ -198,6 +200,15 @@ final class PowerMonitor: ObservableObject {
     private static func unsignedInt64(from value: Any?) -> UInt64? {
         guard let num = value as? NSNumber else { return nil }
         return num.uint64Value
+    }
+
+    /// The power-management root reports whether the lid is shut.
+    static func readLidClosed() -> Bool {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return false }
+        defer { IOObjectRelease(root) }
+        let value = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        return (value as? NSNumber)?.boolValue ?? false
     }
 
     private static var lastAdapterSignature: String?
@@ -372,7 +383,8 @@ final class PowerMonitor: ObservableObject {
             telemetryStale: telemetryStale,
             isLive: live != nil,
             backlightWatts: live?.backlightWatts,
-            storageWatts: live?.storageWatts
+            storageWatts: live?.storageWatts,
+            lidClosed: readLidClosed()
         )
     }
 }
