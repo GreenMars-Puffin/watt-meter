@@ -107,12 +107,17 @@ struct BatteryHistoryView: View {
                 end: end,
                 currentID: current?.id,
                 selectedID: $selectedID,
-                showCapacity: showCapacity
+                showCapacity: showCapacity,
+                offset: $offset,
+                maxOffset: maxOffset
             )
             .frame(minHeight: 220, maxHeight: .infinity)
 
             if maxOffset > 0 {
                 HStack(spacing: 8) {
+                    Text("Scroll or drag the chart to move through time")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
                     Text("Earlier").font(.system(size: 10)).foregroundStyle(.secondary)
                     Slider(
                         value: Binding(
@@ -389,7 +394,12 @@ private struct BatteryTimelineChart: View {
     let currentID: Double?
     @Binding var selectedID: Double?
     let showCapacity: Bool
+    /// Seconds the view's right edge sits before now; scrolling and dragging change it.
+    @Binding var offset: Double
+    let maxOffset: Double
     @State private var hover: CGPoint?
+    @State private var dragStartOffset: Double?
+    @StateObject private var scroll = ScrollWheelMonitor()
 
     private let left: CGFloat = 40
     private let right: CGFloat = 46
@@ -437,6 +447,10 @@ private struct BatteryTimelineChart: View {
             let xFor: (Double) -> CGFloat = { left + CGFloat(($0 - start) / span) * plotW }
             let yFor: (Double) -> CGFloat = { top + plotH - CGFloat(min(100, max(0, $0)) / 100.0) * plotH }
             let hovered = hover.flatMap { session(atX: $0.x, plotW: plotW) }
+            let secondsPerPoint = span / Double(plotW)
+            let pan: (Double) -> Void = { points in
+                offset = min(maxOffset, max(0, min(offset, maxOffset) + points * secondsPerPoint))
+            }
 
             ZStack(alignment: .topLeading) {
                 Canvas { ctx, _ in
@@ -567,10 +581,54 @@ private struct BatteryTimelineChart: View {
                     selectedID = session(atX: value.location.x, plotW: plotW)?.id
                 }
             )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        let base = dragStartOffset ?? min(offset, maxOffset)
+                        dragStartOffset = base
+                        offset = min(maxOffset, max(0, base + Double(value.translation.width) * secondsPerPoint))
+                    }
+                    .onEnded { _ in dragStartOffset = nil }
+            )
+            .onAppear { scroll.start() }
+            .onDisappear { scroll.stop() }
+            .onChange(of: hover != nil, initial: true) { _, inside in scroll.isOverChart = inside }
+            .onChange(of: secondsPerPoint, initial: true) { _, _ in scroll.onScroll = pan }
+            .onChange(of: maxOffset, initial: false) { _, _ in scroll.onScroll = pan }
         }
         .padding(8)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
     }
+}
+
+/// Passes trackpad and mouse-wheel scrolling over the chart to a handler.
+/// SwiftUI has no scroll-wheel gesture, so this watches the app's own events.
+final class ScrollWheelMonitor: ObservableObject {
+    var isOverChart = false
+    var onScroll: ((Double) -> Void)?
+    private var monitor: Any?
+
+    func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, self.isOverChart, let onScroll = self.onScroll else { return event }
+            // Sideways swipes pan directly; a plain mouse wheel pans too.
+            let dx = event.scrollingDeltaX
+            let dy = event.scrollingDeltaY
+            let delta = abs(dx) >= abs(dy) ? dx : dy
+            guard delta != 0 else { return event }
+            let points = event.hasPreciseScrollingDeltas ? delta : delta * 12
+            onScroll(Double(points))
+            return nil
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    deinit { stop() }
 }
 
 final class BatteryHistoryWindow: NSObject {

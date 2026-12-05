@@ -6,7 +6,7 @@ enum MenuBarStyle: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .stacked: return "Compact Stacked (IN / OUT)"
+        case .stacked: return "Stacked (in over out)"
         case .inline: return "Inline (in · out)"
         }
     }
@@ -31,15 +31,15 @@ enum MenuBarRenderer {
         appearance: NSAppearance?
     ) -> NSImage {
         let height: CGFloat = 22
-        let graphicWidth: CGFloat = 33
-        let percentWidth: CGFloat = showPercent ? 31 : 0
+        let graphicWidth: CGFloat = 25
+        let percentWidth: CGFloat = showPercent ? 35 : 0
 
         let textWidth: CGFloat
         switch style {
         case .stacked:
-            textWidth = 48
+            textWidth = 29
         case .inline:
-            textWidth = 86
+            textWidth = 80
         }
 
         let totalWidth = ceil(2 + graphicWidth + percentWidth + 4 + textWidth + 2)
@@ -87,8 +87,11 @@ enum MenuBarRenderer {
             ? NSColor(calibratedRed: 0.24, green: 0.87, blue: 0.44, alpha: 1.0)
             : NSColor(calibratedRed: 0.08, green: 0.65, blue: 0.26, alpha: 1.0)
         let orangeColor = isDark
-            ? NSColor(calibratedRed: 1.0, green: 0.64, blue: 0.18, alpha: 1.0)
-            : NSColor(calibratedRed: 0.88, green: 0.45, blue: 0.02, alpha: 1.0)
+            ? NSColor(calibratedRed: 1.0, green: 0.55, blue: 0.16, alpha: 1.0)
+            : NSColor(calibratedRed: 0.88, green: 0.40, blue: 0.02, alpha: 1.0)
+        let amberColor = isDark
+            ? NSColor(calibratedRed: 1.0, green: 0.82, blue: 0.22, alpha: 1.0)
+            : NSColor(calibratedRed: 0.72, green: 0.52, blue: 0.0, alpha: 1.0)
         let redColor = isDark
             ? NSColor(calibratedRed: 1.0, green: 0.34, blue: 0.32, alpha: 1.0)
             : NSColor(calibratedRed: 0.85, green: 0.16, blue: 0.14, alpha: 1.0)
@@ -98,25 +101,21 @@ enum MenuBarRenderer {
 
         let state = snapshot.flowState
 
+        // The battery's colour is the state: green charging, orange running on
+        // battery (red when low), amber draining while plugged in, teal holding.
         let fillColor: NSColor
-        let arrowColor: NSColor
         switch state {
         case .charging:
             fillColor = greenColor
-            arrowColor = greenColor
         case .drainingOnBattery:
-            let low = snapshot.batteryPercent <= 20
-            fillColor = low ? redColor : orangeColor
-            arrowColor = low ? redColor : orangeColor
+            fillColor = snapshot.batteryPercent <= 20 ? redColor : orangeColor
         case .drainingOnAC:
-            fillColor = redColor
-            arrowColor = redColor
+            fillColor = amberColor
         case .holdingOnAC:
             fillColor = tealColor
-            arrowColor = tealColor
         }
 
-        // 1. Adaptive Battery + Flow Arrow Graphic
+        // 1. Battery graphic
         let bx: CGFloat = 2
         let by: CGFloat = 5
         let bw: CGFloat = 21
@@ -167,21 +166,6 @@ enum MenuBarRenderer {
             bolt.fill()
         }
 
-        // Directional adaptive flow indicator right beside the battery nub
-        let ax = bx + bw + 6.8
-        let ay = by + bh * 0.5
-        switch state {
-        case .charging:
-            drawFlowArrow(center: NSPoint(x: ax, y: ay), pointingUp: true, color: arrowColor)
-        case .drainingOnBattery, .drainingOnAC:
-            drawFlowArrow(center: NSPoint(x: ax, y: ay), pointingUp: false, color: arrowColor)
-        case .holdingOnAC:
-            // Calm horizontal equilibrium bar (steady on AC)
-            let bar = NSBezierPath(roundedRect: NSRect(x: ax - 2.8, y: ay - 1.1, width: 5.6, height: 2.2), xRadius: 1.0, yRadius: 1.0)
-            arrowColor.setFill()
-            bar.fill()
-        }
-
         // 2. Optional Battery Percentage
         var cursorX = 2 + graphicWidth + 3
         if showPercent {
@@ -199,83 +183,32 @@ enum MenuBarRenderer {
             cursorX += 1
         }
 
-        // 3. Watt In & Watt Out Readout
+        // 3. Watt in and watt out. No labels: power in is always green, power out
+        // always orange, and a zero reading is dimmed.
         let inStr = formatWattsCompact(snapshot.wattsIn)
         let outStr = formatWattsCompact(snapshot.wattsOut)
-
         let inValueColor: NSColor = snapshot.wattsIn >= 0.5 ? greenColor : secondaryText
-        let outValueColor: NSColor = state.isDraining ? (snapshot.batteryPercent <= 20 && !snapshot.externalConnected ? redColor : orangeColor) : primaryText
+        let outValueColor: NSColor = snapshot.wattsOut >= 0.05 ? orangeColor : secondaryText
 
         switch style {
         case .stacked:
-            let tagFont = NSFont.systemFont(ofSize: 7.0, weight: .bold)
             let valFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
-
-            let tagAttrs: [NSAttributedString.Key: Any] = [
-                .font: tagFont,
-                .foregroundColor: secondaryText
-            ]
-            let inValAttrs: [NSAttributedString.Key: Any] = [
-                .font: valFont,
-                .foregroundColor: inValueColor
-            ]
-            let outValAttrs: [NSAttributedString.Key: Any] = [
-                .font: valFont,
-                .foregroundColor: outValueColor
-            ]
-
-            // Top row: IN  32W
-            let topBaselineY: CGFloat = 11.2
-            let botBaselineY: CGFloat = 1.2
-
-            "IN".draw(at: NSPoint(x: cursorX, y: topBaselineY + 1.2), withAttributes: tagAttrs)
-            let inSize = inStr.size(withAttributes: inValAttrs)
-            inStr.draw(at: NSPoint(x: cursorX + 47 - inSize.width, y: topBaselineY), withAttributes: inValAttrs)
-
-            // Bottom row: OUT 11W
-            "OUT".draw(at: NSPoint(x: cursorX, y: botBaselineY + 1.2), withAttributes: tagAttrs)
-            let outSize = outStr.size(withAttributes: outValAttrs)
-            outStr.draw(at: NSPoint(x: cursorX + 47 - outSize.width, y: botBaselineY), withAttributes: outValAttrs)
+            let inAttrs: [NSAttributedString.Key: Any] = [.font: valFont, .foregroundColor: inValueColor]
+            let outAttrs: [NSAttributedString.Key: Any] = [.font: valFont, .foregroundColor: outValueColor]
+            let width: CGFloat = 28
+            let inSize = inStr.size(withAttributes: inAttrs)
+            inStr.draw(at: NSPoint(x: cursorX + width - inSize.width, y: 11.2), withAttributes: inAttrs)
+            let outSize = outStr.size(withAttributes: outAttrs)
+            outStr.draw(at: NSPoint(x: cursorX + width - outSize.width, y: 1.2), withAttributes: outAttrs)
 
         case .inline:
             let valFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-            let lblFont = NSFont.systemFont(ofSize: 9.5, weight: .regular)
-
             let attr = NSMutableAttributedString()
             attr.append(NSAttributedString(string: inStr, attributes: [.font: valFont, .foregroundColor: inValueColor]))
-            attr.append(NSAttributedString(string: " in · ", attributes: [.font: lblFont, .foregroundColor: secondaryText]))
+            attr.append(NSAttributedString(string: " · ", attributes: [.font: valFont, .foregroundColor: secondaryText]))
             attr.append(NSAttributedString(string: outStr, attributes: [.font: valFont, .foregroundColor: outValueColor]))
-            attr.append(NSAttributedString(string: " out", attributes: [.font: lblFont, .foregroundColor: secondaryText]))
-
             let sz = attr.size()
             attr.draw(at: NSPoint(x: cursorX, y: (rect.height - sz.height) * 0.5))
         }
-    }
-
-    private static func drawFlowArrow(center: NSPoint, pointingUp: Bool, color: NSColor) {
-        let dir: CGFloat = pointingUp ? 1.0 : -1.0
-        let path = NSBezierPath()
-
-        // Crisp arrow shaft + chevron head
-        let halfH: CGFloat = 4.6
-        let tipY = center.y + halfH * dir
-        let tailY = center.y - halfH * dir
-        let wingY = tipY - 3.3 * dir
-        let wingX: CGFloat = 3.1
-
-        // Shaft
-        path.move(to: NSPoint(x: center.x, y: tailY))
-        path.line(to: NSPoint(x: center.x, y: tipY - 0.6 * dir))
-
-        // Chevron head
-        path.move(to: NSPoint(x: center.x - wingX, y: wingY))
-        path.line(to: NSPoint(x: center.x, y: tipY))
-        path.line(to: NSPoint(x: center.x + wingX, y: wingY))
-
-        path.lineWidth = 1.65
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        color.setStroke()
-        path.stroke()
     }
 }

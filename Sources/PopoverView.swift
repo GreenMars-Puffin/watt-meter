@@ -19,7 +19,7 @@ struct PopoverView: View {
         switch snap.flowState {
         case .charging: return .green
         case .drainingOnBattery: return snap.batteryPercent <= 20 ? .red : .orange
-        case .drainingOnAC: return .red
+        case .drainingOnAC: return .yellow
         case .holdingOnAC: return .cyan
         }
     }
