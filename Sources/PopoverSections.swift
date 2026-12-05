@@ -454,7 +454,7 @@ enum BatteryPalette {
     static let partial = Color.blue
     static let drain = Color.orange
     static let capacity = Color.cyan
-    static let lid = Color.purple
+    static let lid = Color(white: 0.72)
 
     static func color(for session: ChargeSession) -> Color {
         if !session.isCharge { return drain }
