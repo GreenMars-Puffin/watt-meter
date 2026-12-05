@@ -143,6 +143,10 @@ final class InsightsEngine: ObservableObject {
     @Published private(set) var estimate: TimeEstimate?
     @Published private(set) var record: ChargerRecord?
     @Published private(set) var healthLog: [HealthPoint] = []
+    /// Finished charges, oldest first.
+    @Published private(set) var charges: [ChargeSession] = []
+    /// The charge happening now, if the Mac is plugged in.
+    @Published private(set) var currentCharge: ChargeSession?
 
     private var records: [String: ChargerRecord] = [:]
     private var recordsDirty = false
@@ -153,6 +157,9 @@ final class InsightsEngine: ObservableObject {
     private var recentIn: [Double] = []
     private var recentCurrent: [Double] = []
     private var currentKey: String?
+    private var pendingOpenCharge: ChargeSession?
+    private var lastChargeSave = Date.distantPast
+    private var importingCharges = false
 
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -163,6 +170,21 @@ final class InsightsEngine: ObservableObject {
     init() {
         records = Storage.load([String: ChargerRecord].self, from: "chargers.json") ?? [:]
         healthLog = Storage.load([HealthPoint].self, from: "health.json") ?? []
+        if let log = Storage.load(ChargeLog.self, from: "charges.json") {
+            charges = log.sessions
+            pendingOpenCharge = log.open
+        } else {
+            // First run: seed the history from the macOS power log. Nothing is
+            // saved until it finishes, so an early quit retries the import.
+            importingCharges = true
+            ChargeHistoryImporter.importFromPowerLog { [weak self] imported in
+                guard let self else { return }
+                self.importingCharges = false
+                let firstMeasured = (self.charges.first?.start ?? self.currentCharge?.start ?? Date()).addingTimeInterval(-60)
+                self.charges = imported.filter { $0.end < firstMeasured } + self.charges
+                self.saveCharges()
+            }
+        }
     }
 
     var alertsEnabled: Bool {
@@ -170,6 +192,7 @@ final class InsightsEngine: ObservableObject {
     }
 
     func flush() {
+        saveCharges()
         finishSession()
         if recordsDirty {
             Storage.save(records, to: "chargers.json")
@@ -196,6 +219,15 @@ final class InsightsEngine: ObservableObject {
         if session == nil || session?.onAC != snap.externalConnected {
             let first = session == nil
             finishSession()
+            closeCharge()
+            if snap.externalConnected {
+                openCharge(snap: snap, now: now)
+            } else if let stale = pendingOpenCharge {
+                // The app last quit mid-charge and the Mac has since been unplugged.
+                pendingOpenCharge = nil
+                if stale.isWorthKeeping { charges.append(stale) }
+                saveCharges()
+            }
             session = SessionStats(
                 onAC: snap.externalConnected,
                 start: now,
@@ -275,6 +307,7 @@ final class InsightsEngine: ObservableObject {
         if newAlerts != alerts { alerts = newAlerts }
 
         session = s
+        updateCharge(snap: snap, now: now, seconds: dt)
 
         if recordsDirty, now.timeIntervalSince(lastRecordSave) > 60 {
             Storage.save(records, to: "chargers.json")
@@ -286,6 +319,76 @@ final class InsightsEngine: ObservableObject {
             lastHealthUpdate = now
             updateHealth(snap: snap, now: now)
         }
+    }
+
+    // MARK: - Charge history
+
+    private func openCharge(snap: PowerSnapshot, now: Date) {
+        // Relaunching the app mid-charge should continue the same charge.
+        if let pending = pendingOpenCharge {
+            pendingOpenCharge = nil
+            let recent = now.timeIntervalSince(pending.end) < 600
+            let consistent = snap.batteryPercent >= pending.endPercent - 1 && snap.batteryPercent <= pending.endPercent + 3
+            if recent && consistent {
+                currentCharge = pending
+                return
+            }
+            if pending.isWorthKeeping { charges.append(pending) }
+        }
+        currentCharge = ChargeSession(
+            start: now,
+            end: now,
+            startPercent: snap.batteryPercent,
+            endPercent: snap.batteryPercent,
+            peakPercent: snap.batteryPercent,
+            startMAh: snap.rawCurrentMAh > 0 ? snap.rawCurrentMAh : nil,
+            endMAh: snap.rawCurrentMAh > 0 ? snap.rawCurrentMAh : nil,
+            reachedFull: false,
+            fullMAh: nil,
+            whAdded: 0,
+            peakWatts: 0,
+            charger: "",
+            cycleCount: snap.cycleCount
+        )
+    }
+
+    private func updateCharge(snap: PowerSnapshot, now: Date, seconds: Double) {
+        guard snap.externalConnected, var c = currentCharge else { return }
+        c.end = now
+        c.endPercent = snap.batteryPercent
+        c.peakPercent = max(c.peakPercent, snap.batteryPercent)
+        if snap.rawCurrentMAh > 0 { c.endMAh = snap.rawCurrentMAh }
+        if snap.batteryWatts > 0 { c.whAdded += snap.batteryWatts * seconds / 3600.0 }
+        c.peakWatts = max(c.peakWatts, session?.peakIn ?? 0)
+        c.cycleCount = snap.cycleCount
+        if snap.charger.ratedWatts > 0 {
+            let name = record?.nickname ?? ""
+            c.charger = name.isEmpty ? "\(snap.charger.ratedWatts) W" : name
+        }
+        if snap.fullyCharged || snap.batteryPercent >= 100 {
+            c.reachedFull = true
+            if snap.rawCurrentMAh > 0 { c.fullMAh = max(c.fullMAh ?? 0, snap.rawCurrentMAh) }
+        }
+        currentCharge = c
+        if now.timeIntervalSince(lastChargeSave) > 60 {
+            saveCharges()
+        }
+    }
+
+    private func closeCharge() {
+        guard let c = currentCharge else { return }
+        currentCharge = nil
+        if c.isWorthKeeping {
+            charges.append(c)
+            if charges.count > 500 { charges.removeFirst(charges.count - 500) }
+        }
+        saveCharges()
+    }
+
+    private func saveCharges() {
+        lastChargeSave = Date()
+        guard !importingCharges else { return }
+        Storage.save(ChargeLog(sessions: charges, open: currentCharge), to: "charges.json")
     }
 
     private func finishSession() {

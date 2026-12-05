@@ -441,45 +441,220 @@ struct BatteryTabView: View {
                 )
             }
 
-            SectionCard(title: "FULL-CHARGE CAPACITY OVER TIME") {
-                let log = insights.healthLog
-                if log.count >= 2 {
-                    HealthTrendChart(points: log)
-                        .frame(height: 60)
-                    if let first = log.first, let last = log.last {
-                        Text(String(format: "%@: %.0f mAh → %@: %.0f mAh", first.day, first.maxMAh, last.day, last.maxMAh))
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                } else {
-                    Text("One point is recorded each day. The trend appears once there are two days of data.")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            ChargeHistoryCard(charges: insights.charges, current: insights.currentCharge)
         }
     }
 }
 
-private struct HealthTrendChart: View {
-    let points: [HealthPoint]
+// MARK: - Charge history
+
+private struct ChargeHistoryCard: View {
+    let charges: [ChargeSession]
+    let current: ChargeSession?
+    @AppStorage("WattMeter.history.full") private var showFull = true
+    @AppStorage("WattMeter.history.partial") private var showPartial = true
+    @AppStorage("WattMeter.history.capacity") private var showCapacity = true
+
+    private static let fullColor = Color.green
+    private static let partialColor = Color.blue
+    private static let capacityColor = Color.orange
+
+    private static let dayFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d"
+        return f
+    }()
+
+    private static let rowFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d HH:mm"
+        return f
+    }()
 
     var body: some View {
-        GeometryReader { geo in
-            let values = points.map(\.maxMAh)
-            let lo = (values.min() ?? 0) * 0.995
-            let hi = max((values.max() ?? 1) * 1.005, lo + 1)
-            let step = geo.size.width / CGFloat(max(1, points.count - 1))
-            Path { path in
-                for (i, v) in values.enumerated() {
-                    let x = CGFloat(i) * step
-                    let y = geo.size.height - CGFloat((v - lo) / (hi - lo)) * geo.size.height
-                    if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+        let all = charges + (current.map { $0.isWorthKeeping ? [$0] : [] } ?? [])
+        let shown = Array(all.suffix(40))
+        SectionCard(title: "CHARGE HISTORY") {
+            if shown.isEmpty {
+                Text("No charges recorded yet. Each time the Mac is plugged in, the charge is added here.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack(spacing: 6) {
+                    LayerToggle(title: "Full", color: Self.fullColor, isOn: $showFull)
+                    LayerToggle(title: "Partial", color: Self.partialColor, isOn: $showPartial)
+                    LayerToggle(title: "Capacity at full", color: Self.capacityColor, isOn: $showCapacity)
+                    Spacer(minLength: 0)
+                }
+
+                ChargeHistoryChart(
+                    sessions: shown,
+                    currentID: current?.id,
+                    showFull: showFull,
+                    showPartial: showPartial,
+                    showCapacity: showCapacity,
+                    fullColor: Self.fullColor,
+                    partialColor: Self.partialColor,
+                    capacityColor: Self.capacityColor
+                )
+                .frame(height: 118)
+
+                HStack {
+                    Text(Self.dayFormat.string(from: shown[0].start))
+                    Spacer()
+                    Text(summary(shown))
+                    Spacer()
+                    Text(Self.dayFormat.string(from: shown[shown.count - 1].start))
+                }
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+
+                Divider().opacity(0.4)
+
+                ForEach(Array(all.suffix(5).reversed())) { charge in
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(charge.reachedFull ? Self.fullColor : Self.partialColor)
+                            .frame(width: 6, height: 6)
+                        Text(Self.rowFormat.string(from: charge.start))
+                            .foregroundStyle(.secondary)
+                        Text("\(charge.startPercent) → \(charge.peakPercent)%")
+                            .fontWeight(.medium)
+                        Spacer(minLength: 4)
+                        Text(detail(charge))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
                 }
             }
-            .stroke(Color.cyan, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+        }
+    }
+
+    private func summary(_ sessions: [ChargeSession]) -> String {
+        let full = sessions.filter(\.reachedFull).count
+        return "\(sessions.count) charges · \(full) full · \(sessions.count - full) partial"
+    }
+
+    private func detail(_ charge: ChargeSession) -> String {
+        if charge.id == current?.id { return "charging now" }
+        var parts: [String] = []
+        if charge.reachedFull, let mAh = charge.fullMAh {
+            parts.append(String(format: "full at %.0f mAh", mAh))
+        } else if charge.reachedFull {
+            parts.append("full")
+        }
+        if charge.whAdded >= 0.5 { parts.append(String(format: "%.0f Wh", charge.whAdded)) }
+        let minutes = Int(charge.end.timeIntervalSince(charge.start) / 60)
+        if minutes > 0 { parts.append(formatDuration(minutes: minutes)) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct LayerToggle: View {
+    let title: String
+    let color: Color
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(isOn ? color : Color.secondary.opacity(0.3))
+                    .frame(width: 8, height: 8)
+                Text(title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(isOn ? .primary : .secondary)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Color.primary.opacity(isOn ? 0.09 : 0.04), in: Capsule())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show or hide this layer")
+    }
+}
+
+/// One bar per charge, from the level at plug-in to the highest level reached.
+/// Full charges and partial charges are separate layers; a third layer plots
+/// how many mAh the pack held each time it reported full.
+private struct ChargeHistoryChart: View {
+    let sessions: [ChargeSession]
+    let currentID: Double?
+    let showFull: Bool
+    let showPartial: Bool
+    let showCapacity: Bool
+    let fullColor: Color
+    let partialColor: Color
+    let capacityColor: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let left: CGFloat = 26
+            let right: CGFloat = 40
+            let top: CGFloat = 5
+            let bottom: CGFloat = 3
+            let plotW = max(10, size.width - left - right)
+            let plotH = max(10, size.height - top - bottom)
+            let yFor: (Double) -> CGFloat = { top + plotH - CGFloat(min(100, max(0, $0)) / 100.0) * plotH }
+
+            for level in [0.0, 50.0, 80.0, 100.0] {
+                var line = Path()
+                line.move(to: CGPoint(x: left, y: yFor(level)))
+                line.addLine(to: CGPoint(x: left + plotW, y: yFor(level)))
+                let dashed = level == 80
+                ctx.stroke(line, with: .color(.secondary.opacity(dashed ? 0.3 : 0.18)), style: StrokeStyle(lineWidth: 0.6, dash: dashed ? [3, 3] : []))
+                ctx.draw(Text("\(Int(level))%").font(.system(size: 8.5)).foregroundColor(.secondary), at: CGPoint(x: left - 4, y: yFor(level)), anchor: .trailing)
+            }
+
+            let slot = plotW / CGFloat(max(1, sessions.count))
+            let barW = min(12, max(2, slot * 0.62))
+            let xFor: (Int) -> CGFloat = { left + (CGFloat($0) + 0.5) * slot }
+
+            for (i, s) in sessions.enumerated() {
+                guard s.reachedFull ? showFull : showPartial else { continue }
+                let y0 = yFor(Double(s.startPercent))
+                let y1 = yFor(Double(s.peakPercent))
+                let rect = CGRect(x: xFor(i) - barW / 2, y: min(y0, y1), width: barW, height: max(2, abs(y0 - y1)))
+                let color = s.reachedFull ? fullColor : partialColor
+                let path = Path(roundedRect: rect, cornerRadius: min(2, barW / 2))
+                if s.id == currentID {
+                    ctx.fill(path, with: .color(color.opacity(0.35)))
+                    ctx.stroke(path, with: .color(color), lineWidth: 1)
+                } else {
+                    ctx.fill(path, with: .color(color.opacity(0.85)))
+                }
+            }
+
+            // Capacity each time the pack reported full, on its own scale at the right.
+            let points = sessions.enumerated().compactMap { i, s -> (Int, Double)? in
+                guard s.reachedFull, let mAh = s.fullMAh, mAh > 0 else { return nil }
+                return (i, mAh)
+            }
+            if showCapacity, !points.isEmpty {
+                let values = points.map(\.1)
+                let lo = (values.min() ?? 0) * 0.985
+                let hi = max((values.max() ?? 1) * 1.015, lo + 1)
+                let cy: (Double) -> CGFloat = { top + plotH - CGFloat(($0 - lo) / (hi - lo)) * plotH }
+                var line = Path()
+                for (n, point) in points.enumerated() {
+                    let p = CGPoint(x: xFor(point.0), y: cy(point.1))
+                    if n == 0 { line.move(to: p) } else { line.addLine(to: p) }
+                }
+                ctx.stroke(line, with: .color(capacityColor.opacity(0.8)), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
+                for point in points {
+                    let p = CGPoint(x: xFor(point.0), y: cy(point.1))
+                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5)), with: .color(capacityColor))
+                }
+                ctx.draw(Text(String(format: "%.0f", hi)).font(.system(size: 8.5)).foregroundColor(capacityColor), at: CGPoint(x: left + plotW + 4, y: top), anchor: .leading)
+                ctx.draw(Text(String(format: "%.0f", lo)).font(.system(size: 8.5)).foregroundColor(capacityColor), at: CGPoint(x: left + plotW + 4, y: top + plotH), anchor: .leading)
+                ctx.draw(Text("mAh").font(.system(size: 8.5)).foregroundColor(capacityColor), at: CGPoint(x: left + plotW + 4, y: top + plotH / 2), anchor: .leading)
+            }
         }
     }
 }
