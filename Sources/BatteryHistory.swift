@@ -529,8 +529,8 @@ private struct BatteryTimelineChart: View {
                     plot.clip(to: Path(CGRect(x: left, y: 0, width: plotW, height: top + plotH + 1)))
                     let baseline = yFor(0)
 
-                    // Lid-closed periods: a tinted band behind the level, with a solid strip
-                    // in the margin above the 100% line so it never covers a full charge.
+                    // Lid-closed periods: a solid strip in the margin above the 100% line,
+                    // so it never covers a full charge.
                     let nowTime = Date().timeIntervalSince1970
                     for interval in lidClosed {
                         let a = max(start, interval.start.timeIntervalSince1970)
@@ -538,7 +538,6 @@ private struct BatteryTimelineChart: View {
                         guard b > a else { continue }
                         let x0 = xFor(a)
                         let width = max(1, xFor(b) - x0)
-                        plot.fill(Path(CGRect(x: x0, y: top, width: width, height: plotH)), with: .color(BatteryPalette.lid.opacity(0.13)))
                         plot.fill(Path(CGRect(x: x0, y: top - 11, width: width, height: 5)), with: .color(BatteryPalette.lid.opacity(0.85)))
                     }
 
