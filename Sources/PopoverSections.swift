@@ -414,6 +414,7 @@ struct AppsTabView: View {
 struct BatteryTabView: View {
     let snap: PowerSnapshot
     @ObservedObject var insights: InsightsEngine
+    let onOpenHistory: () -> Void
 
     var body: some View {
         VStack(spacing: 8) {
@@ -441,23 +442,60 @@ struct BatteryTabView: View {
                 )
             }
 
-            ChargeHistoryCard(charges: insights.charges, current: insights.currentCharge)
+            ChargeHistoryCard(charges: insights.charges, current: insights.currentCharge, onOpen: onOpenHistory)
         }
     }
 }
 
 // MARK: - Charge history
 
+enum BatteryPalette {
+    static let full = Color.green
+    static let partial = Color.blue
+    static let drain = Color.orange
+    static let capacity = Color.cyan
+
+    static func color(for session: ChargeSession) -> Color {
+        if !session.isCharge { return drain }
+        return session.reachedFull ? full : partial
+    }
+}
+
+enum BatteryLayerKeys {
+    static let full = "WattMeter.history.full"
+    static let partial = "WattMeter.history.partial"
+    static let drain = "WattMeter.history.drain"
+    static let capacity = "WattMeter.history.capacity"
+}
+
+/// One-line description of a session's outcome, shared by the popover and the history window.
+func describeSession(_ session: ChargeSession, isCurrent: Bool) -> String {
+    var parts: [String] = []
+    if isCurrent { parts.append(session.isCharge ? "charging now" : "on battery now") }
+    if session.isCharge {
+        if session.reachedFull, let mAh = session.fullMAh {
+            parts.append(String(format: "full at %.0f mAh", mAh))
+        } else if session.reachedFull {
+            parts.append("full")
+        }
+    }
+    if session.wattHours >= 0.5 { parts.append(String(format: "%.0f Wh", session.wattHours)) }
+    if !session.isCharge, let watts = session.averageWatts {
+        parts.append(String(format: "%.1f W avg", watts))
+    }
+    let minutes = Int(session.duration / 60)
+    if minutes > 0 { parts.append(formatDuration(minutes: minutes)) }
+    return parts.joined(separator: " · ")
+}
+
 private struct ChargeHistoryCard: View {
     let charges: [ChargeSession]
     let current: ChargeSession?
-    @AppStorage("WattMeter.history.full") private var showFull = true
-    @AppStorage("WattMeter.history.partial") private var showPartial = true
-    @AppStorage("WattMeter.history.capacity") private var showCapacity = true
-
-    private static let fullColor = Color.green
-    private static let partialColor = Color.blue
-    private static let capacityColor = Color.orange
+    let onOpen: () -> Void
+    @AppStorage(BatteryLayerKeys.full) private var showFull = true
+    @AppStorage(BatteryLayerKeys.partial) private var showPartial = true
+    @AppStorage(BatteryLayerKeys.drain) private var showDrain = true
+    @AppStorage(BatteryLayerKeys.capacity) private var showCapacity = true
 
     private static let dayFormat: DateFormatter = {
         let f = DateFormatter()
@@ -473,32 +511,36 @@ private struct ChargeHistoryCard: View {
 
     var body: some View {
         let all = charges + (current.map { $0.isWorthKeeping ? [$0] : [] } ?? [])
-        let shown = Array(all.suffix(40))
-        SectionCard(title: "CHARGE HISTORY") {
+        let shown = Array(all.suffix(44))
+        SectionCard(title: "CHARGE AND DRAIN HISTORY") {
             if shown.isEmpty {
-                Text("No charges recorded yet. Each time the Mac is plugged in, the charge is added here.")
+                Text("Nothing recorded yet. Each charge and each stretch on battery is added here.")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                HStack(spacing: 6) {
-                    LayerToggle(title: "Full", color: Self.fullColor, isOn: $showFull)
-                    LayerToggle(title: "Partial", color: Self.partialColor, isOn: $showPartial)
-                    LayerToggle(title: "Capacity at full", color: Self.capacityColor, isOn: $showCapacity)
+                HStack(spacing: 5) {
+                    LayerToggle(title: "Full", color: BatteryPalette.full, isOn: $showFull)
+                    LayerToggle(title: "Partial", color: BatteryPalette.partial, isOn: $showPartial)
+                    LayerToggle(title: "Drain", color: BatteryPalette.drain, isOn: $showDrain)
+                    LayerToggle(title: "Capacity", color: BatteryPalette.capacity, isOn: $showCapacity)
                     Spacer(minLength: 0)
                 }
 
-                ChargeHistoryChart(
-                    sessions: shown,
-                    currentID: current?.id,
-                    showFull: showFull,
-                    showPartial: showPartial,
-                    showCapacity: showCapacity,
-                    fullColor: Self.fullColor,
-                    partialColor: Self.partialColor,
-                    capacityColor: Self.capacityColor
-                )
-                .frame(height: 118)
+                Button(action: onOpen) {
+                    ChargeHistoryChart(
+                        sessions: shown,
+                        currentID: current?.id,
+                        showFull: showFull,
+                        showPartial: showPartial,
+                        showDrain: showDrain,
+                        showCapacity: showCapacity
+                    )
+                    .frame(height: 118)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open the battery history window")
 
                 HStack {
                     Text(Self.dayFormat.string(from: shown[0].start))
@@ -512,48 +554,41 @@ private struct ChargeHistoryCard: View {
 
                 Divider().opacity(0.4)
 
-                ForEach(Array(all.suffix(5).reversed())) { charge in
+                ForEach(Array(all.suffix(5).reversed())) { session in
                     HStack(spacing: 6) {
-                        Circle()
-                            .fill(charge.reachedFull ? Self.fullColor : Self.partialColor)
-                            .frame(width: 6, height: 6)
-                        Text(Self.rowFormat.string(from: charge.start))
+                        Image(systemName: session.isCharge ? "arrow.up" : "arrow.down")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(BatteryPalette.color(for: session))
+                            .frame(width: 9)
+                        Text(Self.rowFormat.string(from: session.start))
                             .foregroundStyle(.secondary)
-                        Text("\(charge.startPercent) → \(charge.peakPercent)%")
+                        Text("\(session.startPercent) → \(session.extremePercent)%")
                             .fontWeight(.medium)
                         Spacer(minLength: 4)
-                        Text(detail(charge))
+                        Text(describeSession(session, isCurrent: session.id == current?.id))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                     .font(.system(size: 10.5))
                     .monospacedDigit()
                 }
+
+                Button("Open battery history…", action: onOpen)
+                    .buttonStyle(.link)
+                    .font(.system(size: 11))
+                    .padding(.top, 2)
             }
         }
     }
 
     private func summary(_ sessions: [ChargeSession]) -> String {
-        let full = sessions.filter(\.reachedFull).count
-        return "\(sessions.count) charges · \(full) full · \(sessions.count - full) partial"
-    }
-
-    private func detail(_ charge: ChargeSession) -> String {
-        if charge.id == current?.id { return "charging now" }
-        var parts: [String] = []
-        if charge.reachedFull, let mAh = charge.fullMAh {
-            parts.append(String(format: "full at %.0f mAh", mAh))
-        } else if charge.reachedFull {
-            parts.append("full")
-        }
-        if charge.whAdded >= 0.5 { parts.append(String(format: "%.0f Wh", charge.whAdded)) }
-        let minutes = Int(charge.end.timeIntervalSince(charge.start) / 60)
-        if minutes > 0 { parts.append(formatDuration(minutes: minutes)) }
-        return parts.joined(separator: " · ")
+        let chargeCount = sessions.filter(\.isCharge).count
+        let full = sessions.filter { $0.isCharge && $0.reachedFull }.count
+        return "\(chargeCount) charges (\(full) full) · \(sessions.count - chargeCount) drains"
     }
 }
 
-private struct LayerToggle: View {
+struct LayerToggle: View {
     let title: String
     let color: Color
     @Binding var isOn: Bool
@@ -580,18 +615,22 @@ private struct LayerToggle: View {
     }
 }
 
-/// One bar per charge, from the level at plug-in to the highest level reached.
-/// Full charges and partial charges are separate layers; a third layer plots
-/// how many mAh the pack held each time it reported full.
+/// One bar per session: charges rise from the level at plug-in to the highest
+/// level reached, drains fall from the level at unplug to the lowest. Full
+/// charges, partial charges and drains are separate layers; a fourth plots how
+/// many mAh the pack held each time it reported full.
 private struct ChargeHistoryChart: View {
     let sessions: [ChargeSession]
     let currentID: Double?
     let showFull: Bool
     let showPartial: Bool
+    let showDrain: Bool
     let showCapacity: Bool
-    let fullColor: Color
-    let partialColor: Color
-    let capacityColor: Color
+
+    private func visible(_ s: ChargeSession) -> Bool {
+        if !s.isCharge { return showDrain }
+        return s.reachedFull ? showFull : showPartial
+    }
 
     var body: some View {
         Canvas { ctx, size in
@@ -613,27 +652,25 @@ private struct ChargeHistoryChart: View {
             }
 
             let slot = plotW / CGFloat(max(1, sessions.count))
-            let barW = min(12, max(2, slot * 0.62))
+            let barW = min(10, max(2, slot * 0.66))
             let xFor: (Int) -> CGFloat = { left + (CGFloat($0) + 0.5) * slot }
 
-            for (i, s) in sessions.enumerated() {
-                guard s.reachedFull ? showFull : showPartial else { continue }
+            for (i, s) in sessions.enumerated() where visible(s) {
                 let y0 = yFor(Double(s.startPercent))
-                let y1 = yFor(Double(s.peakPercent))
+                let y1 = yFor(Double(s.extremePercent))
                 let rect = CGRect(x: xFor(i) - barW / 2, y: min(y0, y1), width: barW, height: max(2, abs(y0 - y1)))
-                let color = s.reachedFull ? fullColor : partialColor
+                let color = BatteryPalette.color(for: s)
                 let path = Path(roundedRect: rect, cornerRadius: min(2, barW / 2))
                 if s.id == currentID {
                     ctx.fill(path, with: .color(color.opacity(0.35)))
                     ctx.stroke(path, with: .color(color), lineWidth: 1)
                 } else {
-                    ctx.fill(path, with: .color(color.opacity(0.85)))
+                    ctx.fill(path, with: .color(color.opacity(s.isCharge ? 0.9 : 0.7)))
                 }
             }
 
-            // Capacity each time the pack reported full, on its own scale at the right.
             let points = sessions.enumerated().compactMap { i, s -> (Int, Double)? in
-                guard s.reachedFull, let mAh = s.fullMAh, mAh > 0 else { return nil }
+                guard s.isCharge, s.reachedFull, let mAh = s.fullMAh, mAh > 0 else { return nil }
                 return (i, mAh)
             }
             if showCapacity, !points.isEmpty {
@@ -646,14 +683,14 @@ private struct ChargeHistoryChart: View {
                     let p = CGPoint(x: xFor(point.0), y: cy(point.1))
                     if n == 0 { line.move(to: p) } else { line.addLine(to: p) }
                 }
-                ctx.stroke(line, with: .color(capacityColor.opacity(0.8)), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
+                ctx.stroke(line, with: .color(BatteryPalette.capacity.opacity(0.8)), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
                 for point in points {
                     let p = CGPoint(x: xFor(point.0), y: cy(point.1))
-                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5)), with: .color(capacityColor))
+                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5)), with: .color(BatteryPalette.capacity))
                 }
-                ctx.draw(Text(String(format: "%.0f", hi)).font(.system(size: 8.5)).foregroundColor(capacityColor), at: CGPoint(x: left + plotW + 4, y: top), anchor: .leading)
-                ctx.draw(Text(String(format: "%.0f", lo)).font(.system(size: 8.5)).foregroundColor(capacityColor), at: CGPoint(x: left + plotW + 4, y: top + plotH), anchor: .leading)
-                ctx.draw(Text("mAh").font(.system(size: 8.5)).foregroundColor(capacityColor), at: CGPoint(x: left + plotW + 4, y: top + plotH / 2), anchor: .leading)
+                ctx.draw(Text(String(format: "%.0f", hi)).font(.system(size: 8.5)).foregroundColor(BatteryPalette.capacity), at: CGPoint(x: left + plotW + 4, y: top), anchor: .leading)
+                ctx.draw(Text(String(format: "%.0f", lo)).font(.system(size: 8.5)).foregroundColor(BatteryPalette.capacity), at: CGPoint(x: left + plotW + 4, y: top + plotH), anchor: .leading)
+                ctx.draw(Text("mAh").font(.system(size: 8.5)).foregroundColor(BatteryPalette.capacity), at: CGPoint(x: left + plotW + 4, y: top + plotH / 2), anchor: .leading)
             }
         }
     }

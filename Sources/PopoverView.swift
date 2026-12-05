@@ -7,6 +7,7 @@ struct PopoverView: View {
     @ObservedObject var store: EnergyStore
     let onOpenApp: (String?) -> Void
     let onExport: () -> Void
+    let onOpenBattery: () -> Void
     let onQuit: () -> Void
     @AppStorage("WattMeter.popoverTab") private var tabRaw = PopoverTab.live.rawValue
 
@@ -48,7 +49,7 @@ struct PopoverView: View {
             case .apps:
                 AppsTabView(store: store, onOpen: onOpenApp)
             case .battery:
-                BatteryTabView(snap: snap, insights: insights)
+                BatteryTabView(snap: snap, insights: insights, onOpenHistory: onOpenBattery)
             }
 
             Divider().opacity(0.4)

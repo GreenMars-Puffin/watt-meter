@@ -626,6 +626,23 @@ final class EnergyStore: ObservableObject {
         return AppRate(name: Self.totalKey, bundlePath: nil, watts: recent.average, twoMinuteAverage: two.average, hourAverage: hour.average, dayWh: day.wattHours)
     }
 
+    /// Battery level (percent) at stored samples, bucketed for charting.
+    func levelBuckets(start: Double, end: Double, count: Int) -> [ChartBucket] {
+        guard count > 0, end > start else { return [] }
+        var out = [ChartBucket](repeating: ChartBucket(), count: count)
+        let width = (end - start) / Double(count)
+        for b in 0..<count { out[b].time = start + (Double(b) + 0.5) * width }
+        let lo = Self.lowerBound(times, start)
+        let hi = Self.lowerBound(times, end)
+        guard lo < hi else { return out }
+        for i in lo..<hi {
+            let b = min(count - 1, max(0, Int((times[i] - start) / width)))
+            out[b].sum += Double(percent[i])
+            out[b].count += 1
+        }
+        return out
+    }
+
     // MARK: - Export
 
     func systemCSV() -> String {

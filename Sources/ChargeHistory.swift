@@ -1,38 +1,64 @@
 import Foundation
 
-/// One stretch on the charger, from plug-in to unplug.
+/// One stretch on the charger (plug-in to unplug) or on battery (unplug to plug-in).
 struct ChargeSession: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable {
+        case charge
+        case drain
+    }
+
+    var kind: Kind
     var start: Date
     var end: Date
     var startPercent: Int
     var endPercent: Int
-    var peakPercent: Int
+    /// Highest level reached while charging, or lowest level reached on battery.
+    var extremePercent: Int
+    /// When that level was first reached.
+    var extremeAt: Date
     var startMAh: Double?
     var endMAh: Double?
     var reachedFull: Bool
     /// Charge actually in the pack when it reported full (mAh). A falling
     /// figure over months is the battery ageing.
     var fullMAh: Double?
-    var whAdded: Double
+    /// Energy added to the battery (charge) or taken from it (drain).
+    var wattHours: Double
     var peakWatts: Double
+    /// Time the Mac was awake and being measured during the session.
+    var awakeSeconds: Double
     var charger: String
     var cycleCount: Int?
     /// Rebuilt from the macOS power log rather than measured by this app.
-    var imported: Bool = false
+    var imported: Bool
 
     var id: Double { start.timeIntervalSince1970 }
-    var gainedPercent: Int { peakPercent - startPercent }
-    var isWorthKeeping: Bool { gainedPercent >= 1 || whAdded >= 0.5 }
+    var isCharge: Bool { kind == .charge }
+    var changePercent: Int { abs(extremePercent - startPercent) }
+    var duration: TimeInterval { end.timeIntervalSince(start) }
+    var isWorthKeeping: Bool { changePercent >= 1 || wattHours >= 0.5 }
+
+    /// Average power while awake, when the app measured the session.
+    var averageWatts: Double? {
+        guard !imported, awakeSeconds > 60, wattHours > 0 else { return nil }
+        return wattHours * 3600.0 / awakeSeconds
+    }
+
+    /// Percentage points per hour over the whole session, asleep or awake.
+    var percentPerHour: Double? {
+        guard duration > 300 else { return nil }
+        return Double(changePercent) / (duration / 3600.0)
+    }
 }
 
-struct ChargeLog: Codable {
+struct BatteryLog: Codable {
     var sessions: [ChargeSession] = []
-    /// The charge in progress when the app last saved, so a relaunch can resume it.
+    /// The session in progress when the app last saved, so a relaunch can resume it.
     var open: ChargeSession?
 }
 
 enum ChargeHistoryImporter {
-    /// Rebuilds past charges from `pmset -g log`, which records the battery
+    /// Rebuilds past sessions from `pmset -g log`, which records the battery
     /// level and power source at every sleep, wake and assertion summary.
     static func importFromPowerLog(completion: @escaping ([ChargeSession]) -> Void) {
         DispatchQueue.global(qos: .utility).async {
@@ -54,6 +80,7 @@ enum ChargeHistoryImporter {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The final element is the session still in progress and may show no change yet.
     static func parse(powerLog: String) -> [ChargeSession] {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -62,11 +89,23 @@ enum ChargeHistoryImporter {
 
         var sessions: [ChargeSession] = []
         var open: ChargeSession?
-        var lastBatteryPercent: Int?
 
         func close() {
-            if let s = open, s.isWorthKeeping { sessions.append(s) }
-            open = nil
+            defer { open = nil }
+            guard let s = open, s.isWorthKeeping else { return }
+            // A blip of the other kind too small to keep should not split one session in two.
+            if var last = sessions.last, last.kind == s.kind, s.start.timeIntervalSince(last.end) < 1800 {
+                last.end = s.end
+                last.endPercent = s.endPercent
+                if s.kind == .charge ? s.extremePercent > last.extremePercent : s.extremePercent < last.extremePercent {
+                    last.extremePercent = s.extremePercent
+                    last.extremeAt = s.extremeAt
+                }
+                last.reachedFull = last.reachedFull || s.reachedFull
+                sessions[sessions.count - 1] = last
+            } else {
+                sessions.append(s)
+            }
         }
 
         powerLog.enumerateLines { line, _ in
@@ -77,40 +116,72 @@ enum ChargeHistoryImporter {
                   let percentRange = Range(match.range(at: 2), in: line),
                   let percent = Int(line[percentRange]),
                   let date = formatter.date(from: String(line.prefix(25))) else { return }
-            let onAC = line[sourceRange] == "AC"
+            let kind: ChargeSession.Kind = line[sourceRange] == "AC" ? .charge : .drain
 
-            if onAC {
-                if var s = open {
-                    s.end = date
-                    s.endPercent = percent
-                    s.peakPercent = max(s.peakPercent, percent)
-                    if percent >= 100 { s.reachedFull = true }
-                    open = s
-                } else {
-                    let startPercent = min(lastBatteryPercent ?? percent, percent)
-                    open = ChargeSession(
-                        start: date,
-                        end: date,
-                        startPercent: startPercent,
-                        endPercent: percent,
-                        peakPercent: percent,
-                        startMAh: nil,
-                        endMAh: nil,
-                        reachedFull: percent >= 100,
-                        fullMAh: nil,
-                        whAdded: 0,
-                        peakWatts: 0,
-                        charger: "",
-                        cycleCount: nil,
-                        imported: true
-                    )
+            if var s = open, s.kind == kind {
+                s.end = date
+                s.endPercent = percent
+                if kind == .charge ? percent > s.extremePercent : percent < s.extremePercent {
+                    s.extremePercent = percent
+                    s.extremeAt = date
                 }
+                if kind == .charge, percent >= 100 { s.reachedFull = true }
+                open = s
             } else {
+                // The log only has readings at sleep, wake and summaries, so the
+                // first reading of the next session often shows how far the
+                // previous one really got.
+                if var s = open {
+                    if s.kind == .charge, percent > s.extremePercent {
+                        s.extremePercent = percent
+                        s.extremeAt = date
+                        s.endPercent = percent
+                        s.end = date
+                        if percent >= 100 { s.reachedFull = true }
+                        open = s
+                    } else if s.kind == .drain, percent < s.extremePercent {
+                        s.extremePercent = percent
+                        s.extremeAt = date
+                        s.endPercent = percent
+                        s.end = date
+                        open = s
+                    }
+                }
                 close()
-                lastBatteryPercent = percent
+                // The level at the previous reading is where this session began.
+                let startPercent = percent
+                var s = ChargeSession(
+                    kind: kind,
+                    start: date,
+                    end: date,
+                    startPercent: startPercent,
+                    endPercent: percent,
+                    extremePercent: startPercent,
+                    extremeAt: date,
+                    startMAh: nil,
+                    endMAh: nil,
+                    reachedFull: kind == .charge && percent >= 100,
+                    fullMAh: nil,
+                    wattHours: 0,
+                    peakWatts: 0,
+                    awakeSeconds: 0,
+                    charger: "",
+                    cycleCount: nil,
+                    imported: true
+                )
+                if kind == .charge ? percent > startPercent : percent < startPercent {
+                    s.extremePercent = percent
+                }
+                open = s
             }
         }
-        close()
+        // The last session is still under way. Keep it even if nothing has
+        // changed yet, so the caller can tell when the current session began.
+        if let tail = open, !tail.isWorthKeeping {
+            sessions.append(tail)
+        } else {
+            close()
+        }
         return sessions
     }
 }

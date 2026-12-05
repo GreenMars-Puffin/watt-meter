@@ -15,7 +15,8 @@ Lightweight native macOS menu bar power indicator built in Swift/AppKit/SwiftUI.
   - **Live:** Watt In / Watt Out / Net Battery cards, a rolling sparkline, and totals since the charger was plugged in or unplugged (energy, peak, average).
   - **Charger:** whether Power Delivery was negotiated or the port fell back to 5 V, every voltage step the charger offers and the one in use, delivery against rating, port and plug orientation, voltage drop across the cable, what the app remembers about this charger (sessions, best and usual output, your own name for it), and the cable's rating read from its e-marker chip.
   - **Usage:** two lists with Now, 2-minute and 1-hour columns. *By hardware* splits whole-Mac power into Processor, Graphics, Memory, Screen backlight, Display engine, Storage and a remainder, and adds up to the whole-Mac figure. *By app* shows what is using the processor. Click any row for its 24-hour history window.
-  - **Battery:** time to full or empty estimated from the measured rate, charge in mAh, health and temperature, plus a charge history: one bar per charge from the level at plug-in to the highest level reached, with full charges, partial charges and the mAh the pack held each time it reported full as three layers you can switch on and off.
+  - **Battery:** time to full or empty estimated from the measured rate, charge in mAh, health and temperature, plus a charge and drain history: one bar per session (charges rise from the level at plug-in to the highest level reached, drains fall from the level at unplug to the lowest), with full charges, partial charges, drains and the mAh the pack held each time it reported full as layers you can switch on and off. Click it for the Battery History window.
+- **Battery History window:** every charge and drain on a time axis, over 24 hours, 3, 7, 30 or 90 days or the whole history, with a slider to move back in time. Hover or click a session for its details (levels, duration, energy, drain rate, time to full, charger), a summary of the period (charges, time on battery, average drain rate, lowest level) and a sortable-by-time table with CSV export. For the most recent day the measured level is overlaid as a fine line.
 - **App Power window:** every app seen in the last 24 hours, with a chart at 5-second resolution (5 min to 24 h ranges, scrub back in time, hover for exact values, CSV export).
 - **Alerts** (banner in the popover plus a notification): charging stuck at 5 V, draining while plugged in, a charger delivering well below what it has done before, and a hot battery while charging.
 - Style toggle (`Stacked` / `Inline`), `Show %`, `Start at Login`, `Alerts`, and `Export CSV…` for the last 24 hours of readings.
@@ -32,7 +33,7 @@ Lightweight native macOS menu bar power indicator built in Swift/AppKit/SwiftUI.
 
 ## Data
 
-History lives in `~/Library/Application Support/WattMeter/`: `samples/` (hourly files, pruned after 24 hours), `chargers.json`, `charges.json` and `health.json`. On first run the charge history is seeded from the macOS power log (`pmset -g log`), which has levels and times but not capacity. Set `WATTMETER_DATA_DIR` to use another folder.
+History lives in `~/Library/Application Support/WattMeter/`: `samples/` (hourly files, pruned after 24 hours), `chargers.json`, `battery-history.json` and `health.json`. On first run the charge and drain history is seeded from the macOS power log (`pmset -g log`), which has levels and times but not capacity. Set `WATTMETER_DATA_DIR` to use another folder.
 
 ## Build & Install
 
