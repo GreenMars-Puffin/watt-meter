@@ -453,7 +453,7 @@ private struct BatteryTimelineChart: View {
 
     private let left: CGFloat = 40
     private let right: CGFloat = 46
-    private let top: CGFloat = 8
+    private let top: CGFloat = 20
     private let bottom: CGFloat = 20
 
     private static let clock: DateFormatter = {
@@ -529,7 +529,8 @@ private struct BatteryTimelineChart: View {
                     plot.clip(to: Path(CGRect(x: left, y: 0, width: plotW, height: top + plotH + 1)))
                     let baseline = yFor(0)
 
-                    // Lid-closed periods: a tinted band behind the level, with a solid strip along the top.
+                    // Lid-closed periods: a tinted band behind the level, with a solid strip
+                    // in the margin above the 100% line so it never covers a full charge.
                     let nowTime = Date().timeIntervalSince1970
                     for interval in lidClosed {
                         let a = max(start, interval.start.timeIntervalSince1970)
@@ -538,7 +539,7 @@ private struct BatteryTimelineChart: View {
                         let x0 = xFor(a)
                         let width = max(1, xFor(b) - x0)
                         plot.fill(Path(CGRect(x: x0, y: top, width: width, height: plotH)), with: .color(BatteryPalette.lid.opacity(0.13)))
-                        plot.fill(Path(CGRect(x: x0, y: top, width: width, height: 4)), with: .color(BatteryPalette.lid.opacity(0.85)))
+                        plot.fill(Path(CGRect(x: x0, y: top - 11, width: width, height: 5)), with: .color(BatteryPalette.lid.opacity(0.85)))
                     }
 
                     // Highlight the hovered and selected sessions as bands.
@@ -688,7 +689,7 @@ private struct BatteryTimelineChart: View {
                         .padding(.vertical, 3)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
                         .fixedSize()
-                        .position(x: min(max(hover.x, left + 170), geo.size.width - 170), y: top + 16)
+                        .position(x: min(max(hover.x, left + 170), geo.size.width - 170), y: top + 14)
                 }
             }
             .contentShape(Rectangle())
