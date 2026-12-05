@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum PopoverTab: String, CaseIterable, Identifiable {
@@ -454,7 +455,12 @@ enum BatteryPalette {
     static let partial = Color.blue
     static let drain = Color.orange
     static let capacity = Color.cyan
-    static let lid = Color(white: 0.72)
+    /// Light grey on a dark window, a darker grey on a light one.
+    static let lid = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 0.72, alpha: 1)
+            : NSColor(white: 0.46, alpha: 1)
+    })
 
     static func color(for session: ChargeSession) -> Color {
         if !session.isCharge { return drain }
