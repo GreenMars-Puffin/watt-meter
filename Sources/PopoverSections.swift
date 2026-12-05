@@ -325,10 +325,14 @@ struct AppsTabView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     columnHeader
-                    row(store.totalRate(), emphasised: true, bar: nil)
                     ForEach(hardware) { item in
                         row(item, emphasised: false, bar: nil)
                     }
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.55))
+                        .frame(height: 1)
+                        .padding(.vertical, 1)
+                    row(store.totalRate(), emphasised: true, bar: nil)
                 }
             }
 

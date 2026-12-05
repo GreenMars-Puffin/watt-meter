@@ -165,10 +165,15 @@ struct EnergyBrowserView: View {
             ScrollView {
                 LazyVStack(spacing: 1) {
                     groupTitle("HARDWARE")
-                    sidebarRow(store.totalRate())
                     ForEach(hardware) { item in
                         sidebarRow(item)
                     }
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.55))
+                        .frame(height: 1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                    sidebarRow(store.totalRate())
                     groupTitle("APPS · WHAT IS USING THE PROCESSOR")
                     ForEach(apps) { app in
                         sidebarRow(app)
