@@ -34,12 +34,30 @@ Lightweight native macOS menu bar power indicator built in Swift/AppKit/SwiftUI.
 
 History lives in `~/Library/Application Support/WattMeter/`: `samples/` (hourly files, pruned after 24 hours), `chargers.json`, `battery-history.json`, `level-history.json` and `health.json`. On first run the charge and drain history is seeded from the macOS power log (`pmset -g log`), which has levels and times but not capacity. Set `WATTMETER_DATA_DIR` to use another folder.
 
-## Build & Install
+## Install
+
+Download the latest `WattMeter-x.y.z.zip` from the [Releases page](https://github.com/GreenMars-Puffin/watt-meter/releases/latest), unzip it, drag `WattMeter.app` to Applications and open it. It is signed and notarised, so it opens without a security warning. It needs an Apple silicon Mac on macOS 14 or later.
+
+To update, quit WattMeter from its menu, replace the app with the new download and open it again. Your history is kept.
+
+## Build from source
+
+Needs Apple's command-line developer tools (`xcode-select --install`).
 
 ```bash
 ./build.sh
 open ~/Applications/WattMeter.app
 ```
+
+## Publishing a release
+
+For maintainers with the Developer ID certificate. Bump `VERSION`, commit, then:
+
+```bash
+./release.sh
+```
+
+It builds, signs with the hardened runtime, notarises with Apple, staples, and creates a GitHub release with the zip attached. The one-time setup is described at the top of the script. `scripts/make-icon.swift` regenerates the app icon.
 
 ## License
 
