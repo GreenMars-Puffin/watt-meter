@@ -5,11 +5,12 @@
 #   INSTALL_DIR=/path   where to put WattMeter.app (default ~/Applications)
 #   SIGN_IDENTITY=...   sign with this identity and the hardened runtime
 #                       (used by release.sh; default is ad-hoc)
+#   VERSION_OVERRIDE=x  build with this version instead of the VERSION file
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="WattMeter"
-VERSION="$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")"
+VERSION="${VERSION_OVERRIDE:-$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")}"
 BUILD_NUMBER="$(git -C "${ROOT_DIR}" rev-list --count HEAD 2>/dev/null || echo 1)"
 INSTALL_DIR="${INSTALL_DIR:-${HOME}/Applications}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-}"

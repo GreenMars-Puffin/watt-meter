@@ -5,6 +5,7 @@ struct PopoverView: View {
     @ObservedObject var prefs: PreferencesStore
     @ObservedObject var insights: InsightsEngine
     @ObservedObject var store: EnergyStore
+    @ObservedObject var updater: Updater
     let onOpenApp: (String?) -> Void
     let onExport: () -> Void
     let onOpenBattery: () -> Void
@@ -324,6 +325,15 @@ struct PopoverView: View {
                 Spacer()
             }
 
+            HStack(spacing: 8) {
+                Toggle("Update automatically", isOn: $prefs.autoUpdate)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11))
+                    .help("Install new releases from GitHub as they appear. Each download is checked for GreenMars's signature and Apple's notarisation first.")
+                Spacer()
+                updateStatus
+            }
+
             HStack(spacing: 12) {
                 Button("Export CSV…") {
                     onExport()
@@ -342,6 +352,36 @@ struct PopoverView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatus: some View {
+        switch updater.state {
+        case .available(let version):
+            Button(updater.isReleaseBuild ? "Install \(version)" : "Version \(version) available") { updater.installPending() }
+                .buttonStyle(.link)
+                .font(.system(size: 11, weight: .medium))
+                .help(updater.isReleaseBuild ? "Download, check and install the update, then relaunch" : "This copy was built locally. Opens the releases page.")
+        case .failed(let message):
+            Button(message) { updater.check(userInitiated: true) }
+                .buttonStyle(.link)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.orange)
+                .lineLimit(1)
+                .help("Try again")
+        case .checking, .downloading, .restarting:
+            Text(updater.statusText)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+        case .idle, .upToDate:
+            Button(updater.state == .upToDate ? "Version \(updater.currentVersion) · up to date" : "Version \(updater.currentVersion)") {
+                updater.check(userInitiated: true)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10.5))
+            .foregroundStyle(.secondary)
+            .help("Check for updates now")
         }
     }
 

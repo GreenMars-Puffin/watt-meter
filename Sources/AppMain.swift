@@ -27,6 +27,12 @@ final class PreferencesStore: ObservableObject {
         }
     }
 
+    @Published var autoUpdate: Bool {
+        didSet {
+            UserDefaults.standard.set(autoUpdate, forKey: Updater.autoUpdateKey)
+        }
+    }
+
     @Published var launchAtLogin: Bool {
         didSet {
             setLaunchAtLogin(launchAtLogin)
@@ -45,6 +51,7 @@ final class PreferencesStore: ObservableObject {
         self.style = MenuBarStyle(rawValue: raw) ?? .stacked
         self.showPercent = UserDefaults.standard.bool(forKey: showPercentKey)
         self.alertsEnabled = UserDefaults.standard.object(forKey: InsightsEngine.alertsEnabledKey) as? Bool ?? true
+        self.autoUpdate = UserDefaults.standard.object(forKey: Updater.autoUpdateKey) as? Bool ?? true
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/\(launchAgentLabel).plist")
         self.launchAtLogin = FileManager.default.fileExists(atPath: url.path)
@@ -80,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let prefs = PreferencesStore()
     private let store = EnergyStore()
     private lazy var detail = DetailWindow(monitor: monitor, store: store, insights: monitor.insights)
+    private let updater = Updater()
     private var appearanceObservation: NSKeyValueObservation?
     private var eventMonitor: Any?
 
@@ -116,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 prefs: prefs,
                 insights: monitor.insights,
                 store: store,
+                updater: updater,
                 onOpenApp: { [weak self] name in
                     self?.closePopover()
                     self?.detail.show(.usage, selecting: name)
@@ -136,6 +145,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController = hosting
 
         Notifier.shared.start()
+        updater.canRestartQuietly = { [weak self] in
+            guard let self else { return true }
+            return !self.popover.isShown && !self.detail.isVisible
+        }
+        updater.willRestart = { [weak self] in
+            self?.monitor.insights.flush()
+            self?.store.stop()
+        }
+        updater.start()
         store.snapshotProvider = { [weak self] in self?.monitor.snapshot ?? .empty }
 
         prefs.onChange = { [weak self] in

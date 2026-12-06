@@ -38,7 +38,7 @@ History lives in `~/Library/Application Support/WattMeter/`: `samples/` (hourly 
 
 Download the latest `WattMeter-x.y.z.zip` from the [Releases page](https://github.com/GreenMars-Puffin/watt-meter/releases/latest), unzip it, drag `WattMeter.app` to Applications and open it. It is signed and notarised, so it opens without a security warning. It needs an Apple silicon Mac on macOS 14 or later.
 
-To update, quit WattMeter from its menu, replace the app with the new download and open it again. Your history is kept.
+From version 1.0.1 the app keeps itself up to date: it checks the Releases page a few times a day, and when a newer version appears it downloads it, confirms it is signed by GreenMars and notarised by Apple, replaces itself and relaunches. It waits if the popover or a window is open. "Update automatically" in the popover turns this off; the version text next to it checks on demand. Your history is kept across updates. Copies built from source never replace themselves; they only say a newer release exists.
 
 ## Build from source
 

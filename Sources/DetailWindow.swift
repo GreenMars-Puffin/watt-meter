@@ -115,6 +115,8 @@ final class DetailWindow: NSObject {
         self.insights = insights
     }
 
+    var isVisible: Bool { window?.isVisible ?? false }
+
     /// Opens the window on a section; for power usage, optionally with one row selected.
     func show(_ section: DetailSection, selecting name: String? = nil) {
         if let name { browserState.selected = name }
