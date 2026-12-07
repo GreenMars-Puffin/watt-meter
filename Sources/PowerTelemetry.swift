@@ -156,7 +156,7 @@ final class PowerMonitor: ObservableObject {
             guard let ctx else { return }
             let monitor = Unmanaged<PowerMonitor>.fromOpaque(ctx).takeUnretainedValue()
             DispatchQueue.main.async {
-                monitor.refresh()
+                monitor.refreshFromNotification()
             }
         }, context)?.takeRetainedValue() {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -173,7 +173,26 @@ final class PowerMonitor: ObservableObject {
         }
     }
 
+    private var lastRefresh = Date.distantPast
+    private var notificationRefreshPending = false
+
+    /// The system can post power-source notifications in bursts (many per
+    /// second on some Macs while charging). Act on at most one per second.
+    func refreshFromNotification() {
+        let since = Date().timeIntervalSince(lastRefresh)
+        if since >= 1.0 {
+            refresh()
+        } else if !notificationRefreshPending {
+            notificationRefreshPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + (1.0 - since)) { [weak self] in
+                self?.notificationRefreshPending = false
+                self?.refresh()
+            }
+        }
+    }
+
     func refresh() {
+        lastRefresh = Date()
         guard let next = Self.readSnapshot() else { return }
         snapshot = next
         insights.ingest(next)

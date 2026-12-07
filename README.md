@@ -32,7 +32,7 @@ Lightweight native macOS menu bar power indicator built in Swift/AppKit/SwiftUI.
 
 ## Data
 
-History lives in `~/Library/Application Support/WattMeter/`: `samples/` (hourly files, pruned after 24 hours), `chargers.json`, `battery-history.json`, `level-history.json` and `health.json`. On first run the charge and drain history is seeded from the macOS power log (`pmset -g log`), which has levels and times but not capacity. Set `WATTMETER_DATA_DIR` to use another folder.
+History lives in `~/Library/Application Support/WattMeter/`: `samples/` (hourly files, pruned after 24 hours), `chargers.json`, `battery-history.json`, `level-history.json` and `health.json`. If the app ever uses more than 30% of a processor core for two minutes it saves a profile of itself in `diagnostics/` (at most one a day) to help track down the cause. On first run the charge and drain history is seeded from the macOS power log (`pmset -g log`), which has levels and times but not capacity. Set `WATTMETER_DATA_DIR` to use another folder.
 
 ## Install
 

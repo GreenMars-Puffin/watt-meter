@@ -89,6 +89,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var detail = DetailWindow(monitor: monitor, store: store, insights: monitor.insights)
     private let updater = Updater()
     private var appearanceObservation: NSKeyValueObservation?
+    private var lastMenuBarIsDark: Bool?
+    private var lastMenuBarSignature = ""
+    private let selfMonitor = SelfMonitor()
     private var eventMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -107,9 +110,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.imagePosition = .imageOnly
 
-            appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-                guard let self else { return }
+            // Redraw when the menu bar switches between light and dark. The
+            // observer can fire without a real change (and setting the image can
+            // trigger it again), so only a different light/dark result redraws.
+            appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] button, _ in
+                let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 DispatchQueue.main.async {
+                    guard let self, self.lastMenuBarIsDark != isDark else { return }
                     self.updateStatusButton(with: self.monitor.snapshot)
                 }
             }
@@ -154,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.store.stop()
         }
         updater.start()
+        selfMonitor.start()
         store.snapshotProvider = { [weak self] in self?.monitor.snapshot ?? .empty }
 
         prefs.onChange = { [weak self] in
@@ -197,6 +205,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatusButton(with snapshot: PowerSnapshot) {
         guard let button = statusItem?.button else { return }
+        let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        lastMenuBarIsDark = isDark
+
+        // Only redraw when something visible has changed.
+        let signature = [
+            prefs.style.rawValue,
+            prefs.showPercent ? "1" : "0",
+            isDark ? "d" : "l",
+            "\(snapshot.batteryPercent)",
+            "\(snapshot.flowState)",
+            snapshot.externalConnected ? "ac" : "batt",
+            MenuBarRenderer.formatWattsCompact(snapshot.wattsIn),
+            MenuBarRenderer.formatWattsCompact(snapshot.wattsOut)
+        ].joined(separator: "|")
+        guard signature != lastMenuBarSignature else { return }
+        lastMenuBarSignature = signature
+
         let img = MenuBarRenderer.makeStatusImage(
             snapshot: snapshot,
             style: prefs.style,
