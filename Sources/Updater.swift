@@ -116,8 +116,13 @@ final class Updater: ObservableObject {
                 }
                 self.pending = (version, zipURL)
                 self.state = .available(version)
-                if userInitiated || (self.autoUpdateEnabled && self.isReleaseBuild && self.canRestartQuietly()) {
+                let auto = self.autoUpdateEnabled
+                let release = self.isReleaseBuild
+                let quiet = self.canRestartQuietly()
+                if userInitiated || (auto && release && quiet) {
                     self.installPending()
+                } else {
+                    NSLog("WattMeter updater: not installing yet (automatic %d, release build %d, nothing open %d)", auto ? 1 : 0, release ? 1 : 0, quiet ? 1 : 0)
                 }
             }
         }.resume()
