@@ -325,6 +325,14 @@ struct PopoverView: View {
                 Spacer()
             }
 
+            HStack {
+                Toggle("Full-screen low battery warning", isOn: $prefs.lowBatteryWarning)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11))
+                    .help("Cover the screen in red when the battery falls to 20%, 10% and 5%. It goes when you hold it for 5 seconds or plug in the charger.")
+                Spacer()
+            }
+
             HStack(spacing: 8) {
                 Toggle("Update automatically", isOn: $prefs.autoUpdate)
                     .toggleStyle(.checkbox)
