@@ -27,6 +27,12 @@ final class PreferencesStore: ObservableObject {
         }
     }
 
+    @Published var lowBatteryWarning: Bool {
+        didSet {
+            UserDefaults.standard.set(lowBatteryWarning, forKey: LowBatteryWarning.enabledKey)
+        }
+    }
+
     @Published var autoUpdate: Bool {
         didSet {
             UserDefaults.standard.set(autoUpdate, forKey: Updater.autoUpdateKey)
@@ -51,6 +57,7 @@ final class PreferencesStore: ObservableObject {
         self.style = MenuBarStyle(rawValue: raw) ?? .stacked
         self.showPercent = UserDefaults.standard.bool(forKey: showPercentKey)
         self.alertsEnabled = UserDefaults.standard.object(forKey: InsightsEngine.alertsEnabledKey) as? Bool ?? true
+        self.lowBatteryWarning = UserDefaults.standard.object(forKey: LowBatteryWarning.enabledKey) as? Bool ?? true
         self.autoUpdate = UserDefaults.standard.object(forKey: Updater.autoUpdateKey) as? Bool ?? true
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/\(launchAgentLabel).plist")
@@ -92,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastMenuBarIsDark: Bool?
     private var lastMenuBarSignature = ""
     private let selfMonitor = SelfMonitor()
+    private let lowBattery = LowBatteryWarning()
     private var eventMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -154,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Notifier.shared.start()
         updater.canRestartQuietly = { [weak self] in
             guard let self else { return true }
-            return !self.popover.isShown && !self.detail.isVisible
+            return !self.popover.isShown && !self.detail.isVisible && !self.lowBattery.isShowing
         }
         updater.willRestart = { [weak self] in
             self?.monitor.insights.flush()
@@ -169,10 +177,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.updateStatusButton(with: self.monitor.snapshot)
         }
 
+        lowBattery.onWillShow = { [weak self] in self?.closePopover() }
         monitor.onUpdate = { [weak self] snap in
-            self?.updateStatusButton(with: snap)
+            guard let self else { return }
+            self.updateStatusButton(with: snap)
+            let estimate = self.monitor.insights.estimate
+            let minutesLeft = estimate.flatMap { $0.toFull ? nil : $0.minutes } ?? (snap.isCharging ? nil : snap.timeRemainingMinutes)
+            self.lowBattery.update(with: snap, minutesLeft: minutesLeft)
         }
         monitor.start()
+        if let preview = ProcessInfo.processInfo.environment["WATTMETER_PREVIEW_LOW_BATTERY"].flatMap({ Int($0) }) {
+            lowBattery.preview(percent: preview)
+        }
         store.onLoaded = { [weak self] in
             guard let self else { return }
             self.monitor.insights.backfillLevels(self.store.levelChangePoints())

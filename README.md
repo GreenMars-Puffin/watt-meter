@@ -18,7 +18,8 @@ Lightweight native macOS menu bar power indicator built in Swift/AppKit/SwiftUI.
 - **Charger view:** the connected charger in full (what was negotiated, each profile it offers and what that profile could supply, cable rating), plus a library of every charger the app has seen: name it, see its best, usual and latest output and a health rating, review the charges made with it, and correct which charger a past charge used. macOS decides which profile is used; an app cannot change it.
 - **Power Usage view:** every app seen in the last 24 hours, with a chart at 5-second resolution (5 min to 24 h ranges, scrub back in time, hover for exact values, CSV export).
 - **Alerts** (banner in the popover plus a notification): charging stuck at 5 V, draining while plugged in, a charger delivering well below what it has done before, and a hot battery while charging.
-- Style toggle (`Stacked` / `Inline`), `Show %`, `Start at Login`, `Alerts`, and `Export CSV…` for the last 24 hours of readings.
+- **Low battery warning:** on battery power, the whole screen (every screen) turns red when the level falls to 20%, again at 10% and again at 5%, with the level and the time left. It is meant to be impossible to miss or dismiss by reflex: it goes only when you press and hold anywhere on it (or hold the space bar) for 5 seconds, or when you plug in the charger. Plugging in arms it again. `Full-screen low battery warning` in the popover turns it off. To see it without running the battery down, launch with `WATTMETER_PREVIEW_LOW_BATTERY=15`.
+- Style toggle (`Stacked` / `Inline`), `Show %`, `Start at Login`, `Alerts`, `Full-screen low battery warning`, and `Export CSV…` for the last 24 hours of readings.
 
 ## How the numbers are derived
 
